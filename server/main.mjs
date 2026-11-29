@@ -107,6 +107,7 @@ function publicConfig() {
     tts: c.tts,
     voice: c.kokoro.voice,
     voices: speech.KOKORO_VOICES,
+    tabletVoice: c.tabletVoice || {},
     watch: { enabled: c.watch.enabled, firstAfterSec: c.watch.firstAfterSec, everySec: c.watch.everySec },
     speech: speech.status(),
   };
@@ -366,7 +367,12 @@ const routes = {
     if (typeof b.creationsButton === 'boolean') patch.creationsButton = b.creationsButton;
     for (const k of ['buddyName', 'kidName']) if (typeof b[k] === 'string') patch[k] = b[k].trim().slice(0, 30);
     if (['both', 'parakeet', 'whisper', 'browser', 'off'].includes(b.stt)) patch.stt = b.stt;
-    if (['kokoro', 'piper', 'browser', 'off'].includes(b.tts)) patch.tts = b.tts;
+    if (['kokoro', 'piper', 'tablet', 'browser', 'off'].includes(b.tts)) patch.tts = b.tts;
+    // The tablet voice (Android's own speech engine, played by the tablet app): which one, how fast.
+    if (b.tabletVoice && typeof b.tabletVoice === 'object') {
+      const t = b.tabletVoice, num = (v, lo, hi) => (typeof v === 'number' && v >= lo && v <= hi ? v : undefined);
+      patch.tabletVoice = { name: typeof t.name === 'string' ? t.name.slice(0, 120) : undefined, rate: num(t.rate, 0.5, 2), pitch: num(t.pitch, 0.5, 2) };
+    }
     if (speech.KOKORO_VOICES.includes(b.voice)) patch.kokoro = { voice: b.voice };
     saveConfig(patch);
     if (!solo.enabled()) solo.stop(); // (its program isn't needed any more)

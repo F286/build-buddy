@@ -447,6 +447,79 @@ public class MainActivity extends Activity {
             });
         }
         @JavascriptInterface public void settings() { ui.post(() -> showSettings(null)); }
+
+        // Sparky's "tablet voice": the tablet's own speech engine (Amazon's Ivona on a Fire), much
+        // more natural than Piper and instant. The page calls speak(); when the line is over this
+        // calls the page's window.bbSaid(id).
+        @JavascriptInterface public void speak(String id, String text, String voice, float rate, float pitch) {
+            ui.post(() -> withVoice(() -> {
+                if (voice != null && !voice.isEmpty()) {
+                    for (android.speech.tts.Voice v : voices()) if (v.getName().equals(voice)) { tts.setVoice(v); break; }
+                }
+                tts.setSpeechRate(rate > 0 ? rate : 1f);
+                tts.setPitch(pitch > 0 ? pitch : 1f);
+                if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) said(id);
+            }, () -> said(id)));
+        }
+        @JavascriptInterface public void hush() { ui.post(() -> { if (tts != null) tts.stop(); }); }
+        // English voices, as "name|locale|quality" lines, best first, for the grown-up panel.
+        @JavascriptInterface public String voiceList() {
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            StringBuilder out = new StringBuilder();
+            ui.post(() -> withVoice(() -> {
+                java.util.List<android.speech.tts.Voice> list = new java.util.ArrayList<>();
+                for (android.speech.tts.Voice v : voices()) {
+                    if (v.getLocale().getLanguage().equals("en") && !v.isNetworkConnectionRequired()) list.add(v);
+                }
+                list.sort((a, b) -> b.getQuality() - a.getQuality());
+                for (android.speech.tts.Voice v : list) out.append(v.getName()).append('|').append(v.getLocale()).append('|').append(v.getQuality()).append('\n');
+                done.countDown();
+            }, done::countDown));
+            try { done.await(8, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+            return out.toString();
+        }
+    }
+
+    private android.speech.tts.TextToSpeech tts;
+    private boolean ttsReady = false;
+    private final java.util.List<Runnable[]> ttsWaiting = new java.util.ArrayList<>();
+
+    private java.util.Set<android.speech.tts.Voice> voices() {
+        try { java.util.Set<android.speech.tts.Voice> v = tts.getVoices(); if (v != null) return v; } catch (Exception ignored) {}
+        return java.util.Collections.emptySet();
+    }
+
+    private void said(String id) {
+        ui.post(() -> { if (web != null) web.evaluateJavascript("window.bbSaid && bbSaid(" + org.json.JSONObject.quote(id) + ")", null); });
+    }
+
+    // Runs ok once the speech engine is ready (on the UI thread), or failed if there's none.
+    private void withVoice(Runnable ok, Runnable failed) {
+        if (ttsReady) { ok.run(); return; }
+        ttsWaiting.add(new Runnable[]{ok, failed});
+        if (tts != null) return;
+        android.speech.tts.TextToSpeech.OnInitListener init = status -> ui.post(() -> {
+            ttsReady = status == android.speech.tts.TextToSpeech.SUCCESS;
+            if (ttsReady) {
+                tts.setLanguage(java.util.Locale.US);
+                tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                    @Override public void onStart(String id) {}
+                    @Override public void onDone(String id) { said(id); }
+                    @Override public void onError(String id) { said(id); }
+                    @Override public void onStop(String id, boolean interrupted) { said(id); }
+                });
+            } else {
+                try { tts.shutdown(); } catch (Exception ignored) {}
+                tts = null;
+            }
+            java.util.List<Runnable[]> w = new java.util.ArrayList<>(ttsWaiting);
+            ttsWaiting.clear();
+            for (Runnable[] r : w) (ttsReady ? r[0] : r[1]).run();
+        });
+        // Amazon's engine when it's there (a Fire's default engine setting is often empty).
+        boolean ivona = false;
+        try { getPackageManager().getPackageInfo("com.ivona.tts.oem", 0); ivona = true; } catch (Exception ignored) {}
+        tts = ivona ? new android.speech.tts.TextToSpeech(this, init, "com.ivona.tts.oem") : new android.speech.tts.TextToSpeech(this, init);
     }
 
     // ---- Grown-up setup ------------------------------------------------------------------------
@@ -703,6 +776,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         try { if (relay != null) relay.close(); } catch (Exception ignored) {}
         if (web != null) web.destroy();
+        if (tts != null) tts.shutdown();
         super.onDestroy();
     }
 }

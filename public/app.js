@@ -149,7 +149,14 @@ const LINES = {
 };
 const line = key => pick(LINES[key]);
 
-const voice = { queue: [], current: null, hideTimer: null, preparing: Promise.resolve() };
+const voice = { queue: [], current: null, hideTimer: null, preparing: Promise.resolve(), said: 0, waiting: null };
+// The Android app calls this when the tablet voice has finished (or stopped) line `id`.
+window.bbSaid = id => {
+  if (voice.waiting?.id !== id) return;
+  const { finish } = voice.waiting;
+  voice.waiting = null;
+  finish();
+};
 const buddySaid = $('#buddySaid');
 const sleepTalk = $('#sleepTalk'); // the sleeping robot's own bubble (the usual one is hidden then)
 const serverVoice = () => ['kokoro', 'piper'].includes(state.config.tts);
@@ -251,6 +258,15 @@ function nextLine() {
     el.onended = finish;
     el.onerror = () => setTimeout(finish, readingTime(text));
     el.play().catch(() => setTimeout(finish, readingTime(text)));
+  } else if (mode === 'tablet' && window.BuildBuddyTablet?.speak) {
+    // The tablet's own speech engine (the Android app; Amazon's voices on a Fire).
+    const id = String(++voice.said);
+    const t = setTimeout(() => window.bbSaid(id), readingTime(text) * 3); // (if the engine never says)
+    voice.waiting = { id, finish: () => { clearTimeout(t); finish(); } };
+    line.stop = () => { clearTimeout(t); voice.waiting = null; BuildBuddyTablet.hush(); };
+    const tv = state.config.tabletVoice || {};
+    const words = text.replace(/\p{Extended_Pictographic}|[\u{FE0F}\u{200D}]/gu, '').replace(/[*_#`~<>|\\]/g, '').trim();
+    BuildBuddyTablet.speak(id, words, tv.name || '', tv.rate || 1, tv.pitch || 1);
   } else if (mode === 'browser' && window.speechSynthesis) {
     const u = new SpeechSynthesisUtterance(text.replace(/\p{Extended_Pictographic}/gu, ''));
     u.rate = 0.95;
@@ -1639,16 +1655,12 @@ async function openParent() {
   f.codexModel.value = c.codexModel || '';
   f.agyModel.value = c.agyModel || '';
   f.stt.value = c.stt;
+  // (In the tablet app, the tablet's own voices are a choice too.)
+  if (window.BuildBuddyTablet?.voiceList && ![...f.tts.options].some(o => o.value === 'tablet')) {
+    f.tts.insertBefore(new Option('Tablet voice (Amazon, natural and quick)', 'tablet'), f.tts.options[0]);
+  }
   f.tts.value = c.tts;
-  const accent = { a: 'American', b: 'British' };
-  f.voice.replaceChildren(
-    ...c.voices.map(v => {
-      const name = v.slice(3).replace(/^./, ch => ch.toUpperCase());
-      const label = `${name} (${accent[v[0]]} ${v[1] === 'f' ? 'woman' : 'man'})${v === 'af_heart' ? ' - recommended' : ''}`;
-      return new Option(label, v);
-    }),
-  );
-  f.voice.value = c.voice;
+  fillVoices(c);
   f.buddyName.value = c.buddyName;
   f.kidName.value = c.kidName;
   // Time limit: leave it as it is, remove it, or start a new countdown from now.
@@ -1759,8 +1771,7 @@ $('#parentForm').addEventListener('submit', async e => {
     codexModel: f.codexModel.value,
     ...(f.agyModel.value !== (state.config.agyModel || '') && { agyModel: f.agyModel.value }),
     stt: f.stt.value,
-    tts: f.tts.value,
-    voice: f.voice.value,
+    ...voiceChoice(f),
     buddyName: f.buddyName.value,
     kidName: f.kidName.value,
   });
@@ -1778,9 +1789,37 @@ $('#typeInstead').addEventListener('click', () => {
   closeOverlays();
   openTypeBox();
 });
+// The voice list under "Talking": Kokoro's voices, or the tablet's own when that's picked.
+let tabletVoices = null;
+function fillVoices(c = state.config) {
+  const f = $('#parentForm');
+  if (f.tts.value === 'tablet') {
+    tabletVoices ??= BuildBuddyTablet.voiceList().split('\n').filter(Boolean).map(l => l.split('|'));
+    f.voice.replaceChildren(
+      new Option('(the tablet\'s usual voice)', ''),
+      ...tabletVoices.map(([name, locale]) => {
+        const label = (name.replace(/^en[-_]\w+[-_]?/i, '') || name).replace(/^./, ch => ch.toUpperCase());
+        return new Option(`${label} (${locale.split('_').slice(0, 2).join('-')})`, name);
+      }),
+    );
+    f.voice.value = c.tabletVoice?.name || '';
+    return;
+  }
+  const accent = { a: 'American', b: 'British' };
+  f.voice.replaceChildren(
+    ...c.voices.map(v => {
+      const name = v.slice(3).replace(/^./, ch => ch.toUpperCase());
+      const label = `${name} (${accent[v[0]]} ${v[1] === 'f' ? 'woman' : 'man'})${v === 'af_heart' ? ' - recommended' : ''}`;
+      return new Option(label, v);
+    }),
+  );
+  f.voice.value = c.voice;
+}
+const voiceChoice = f => (f.tts.value === 'tablet' ? { tts: 'tablet', tabletVoice: { ...state.config.tabletVoice, name: f.voice.value } } : { tts: f.tts.value, voice: f.voice.value });
+$('#parentForm').tts.addEventListener('change', () => fillVoices());
 $('#voicePreview').addEventListener('click', async () => {
   const f = $('#parentForm');
-  state.config = await api('/api/config', { tts: f.tts.value, voice: f.voice.value });
+  state.config = await api('/api/config', voiceChoice(f));
   hush();
   say(`Hi! I'm ${state.config.buddyName}. What do you want to build today?`);
 });

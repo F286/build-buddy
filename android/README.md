@@ -121,11 +121,17 @@ start it unpacks (about a minute) and downloads Anthropic's own Claude Code (npm
    against Google's checksum) and opens Google's sign-in in the browser: sign in, copy the code
    Google shows, come back - the app picks the code up. agy waits only about a minute, so sign in
    to Google in the browser beforehand. Then pick the brains in the grown-up panel.
+4. Sparky's voice: the tablet's own Amazon voice (Ivona). A Fire comes with no English voice
+   installed: Settings → Accessibility → Text-to-Speech → Download Additional Voices →
+   *English (United States) Salli* (the nearest to the computer's Kokoro af_heart). Then pick
+   *Salli* under Talking → Voice in the grown-up panel and tap *Hear it*. Without a voice installed
+   Sparky is silent (the words still show); *Fast voice (Piper)* works with nothing to download.
 
 What it's like on a Fire HD 8 (2024) (6 slow cores, 3 GB): hearing a kid ~2 s, each sentence of
 Sparky's ~1 s, something new ~50-60 s, a change ~10-15 s (Claude, team way). Kokoro, the
-computer's voice, is ~6x too slow here, so the tablet speaks with Piper's LibriTTS-R speaker 810:
-of 909 Piper voices, the closest voice print to Kokoro's af_heart.
+computer's voice, is ~6x too slow here, so the tablet speaks with Amazon's own voice (instant and
+natural; the app plays it, `tts: "tablet"`). Piper's LibriTTS-R speaker 810 (of 909 Piper voices,
+the closest voice print to af_heart) is still there as *Fast voice (Piper)*.
 
 Where things are (`/data/data/app.buildbuddy/files`):
 - `rt/` the runtime from the app (replaced whole on an update; unpacked beside, then swapped);
