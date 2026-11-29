@@ -115,20 +115,35 @@ function run(parts) {
   addEventListener('keyup', e => { const k = KEYS[e.key]; if (!k) return; input[k] = false; parts.forEach(p => call(p, 'key', k, false)); });
   const at = e => [e.clientX, e.clientY];
   let grabbed = null;
+  // One finger at a time: a palm or a second finger mustn't move the press somewhere else (a drag
+  // would jump), and a touch Android cancels (pointercancel, no pointerup) still lets go.
+  let active = null;
   canvas.addEventListener('pointerdown', e => {
+    // (A new first finger, though, always takes over: a press whose letting go was somehow
+    // missed mustn't leave every later touch ignored.)
+    if (active !== null && input.pressed && !e.isPrimary) return;
+    active = e.pointerId;
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
     [input.x, input.y] = at(e); input.pressed = true; grabbed = null;
     try { kitAudio ||= new AudioContext(); kitAudio.resume(); } catch {}
     const extra = TAPRAY;
     for (const p of [...parts].reverse()) if (call(p, 'tap', input.x, input.y, extra) === true) { grabbed = p; break; }
   });
   addEventListener('pointermove', e => {
+    if (input.pressed && e.pointerId !== active) return;
     const [x, y] = at(e), dx = x - input.x, dy = y - input.y;
     [input.x, input.y] = [x, y];
     if (!input.pressed) return;
     if (grabbed && typeof grabbed.drag === 'function') { call(grabbed, 'drag', x, y, dx, dy); return; }
     for (const p of [...parts].reverse()) if (call(p, 'drag', x, y, dx, dy) === true) break;
   });
-  addEventListener('pointerup', e => { if (!input.pressed) return; input.pressed = false; grabbed = null; parts.forEach(p => call(p, 'release', ...at(e))); });
+  const letGo = e => {
+    if (!input.pressed || e.pointerId !== active) return;
+    input.pressed = false; grabbed = null; active = null;
+    parts.forEach(p => call(p, 'release', ...at(e)));
+  };
+  addEventListener('pointerup', letGo);
+  addEventListener('pointercancel', letGo);
   let last = performance.now(), t = 0;
   const frame = now => {
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));

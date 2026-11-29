@@ -59,11 +59,29 @@ public class ServerService extends Service {
         }
         wake.acquire(6 * 60 * 60 * 1000L);
         tablet(this).start();
+        watchNetwork();
         return START_STICKY;
+    }
+
+    // When the Wi-Fi changes, the Linux side gets the new DNS servers (each new Claude run reads them).
+    private android.net.ConnectivityManager.NetworkCallback netWatch;
+
+    private void watchNetwork() {
+        if (netWatch != null) return;
+        android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        netWatch = new android.net.ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(android.net.Network n) { tablet(ServerService.this).writeResolvConf(); }
+            @Override public void onLinkPropertiesChanged(android.net.Network n, android.net.LinkProperties lp) { tablet(ServerService.this).writeResolvConf(); }
+        };
+        try { cm.registerDefaultNetworkCallback(netWatch); } catch (Exception e) { netWatch = null; }
     }
 
     @Override
     public void onDestroy() {
+        if (netWatch != null) {
+            try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netWatch); } catch (Exception ignored) {}
+            netWatch = null;
+        }
         tablet(this).stop();
         if (wake != null && wake.isHeld()) wake.release();
         super.onDestroy();

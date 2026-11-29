@@ -125,7 +125,14 @@ async function transcribeParakeet(wav, p) {
   fs.writeFileSync(file, wav);
   const m = f => path.join(p.model, f);
   try {
-    if (keepLoaded()) return tidy(await resident.hear(file, p));
+    // If the loaded one fails, fall back to a fresh program this time (slow, but it still hears).
+    if (keepLoaded()) {
+      try {
+        return tidy(await resident.hear(file, p));
+      } catch (err) {
+        console.error(`listening (kept loaded) failed, using the slow way: ${err.message}`);
+      }
+    }
     const out = await run(p.bin, [
       `--encoder=${m('encoder.int8.onnx')}`, `--decoder=${m('decoder.int8.onnx')}`, `--joiner=${m('joiner.int8.onnx')}`,
       `--tokens=${m('tokens.txt')}`, '--model-type=nemo_transducer', '--decoding-method=modified_beam_search',
@@ -191,7 +198,7 @@ async function synthesize(text) {
   const file = path.join(TTS_CACHE, `${key}.wav`);
   if (fs.existsSync(file)) return fs.readFileSync(file);
 
-  const tmp = path.join(TMP, `${key}-${process.pid}-${Date.now()}.wav`);
+  let tmp = path.join(TMP, `${key}-${process.pid}-${Date.now()}.wav`);
   if (k) {
     const m = f => path.join(k.model, f);
     await run(k.bin, [
@@ -203,8 +210,17 @@ async function synthesize(text) {
   } else {
     const bin = findBin('piper', c.piper.bin, PIPER_DIRS);
     if (!bin) throw new Error('piper not found - run ./setup.sh');
-    if (keepLoaded()) await resident.say(clean, tmp, piperOpts(bin));
-    else await run(bin, ['-m', resolvePath(c.piper.voice), '-f', tmp, '--length_scale', String(c.piper.lengthScale), '--sentence_silence', '0.25', ...(c.piper.speaker != null ? ['--speaker', String(c.piper.speaker)] : [])], {
+    let said = false;
+    if (keepLoaded()) {
+      try {
+        await resident.say(clean, tmp, piperOpts(bin));
+        said = fs.existsSync(tmp);
+      } catch (err) {
+        console.error(`talking (kept loaded) failed, using the slow way: ${err.message}`);
+      }
+    }
+    // (Its own file: a late write by the kept-loaded voice can't land on top of it.)
+    if (!said) await run(bin, ['-m', resolvePath(c.piper.voice), '-f', (tmp = `${tmp}.cli.wav`), '--length_scale', String(c.piper.lengthScale), '--sentence_silence', '0.25', ...(c.piper.speaker != null ? ['--speaker', String(c.piper.speaker)] : [])], {
       input: clean,
       timeoutSec: 30,
     });

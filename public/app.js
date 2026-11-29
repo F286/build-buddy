@@ -176,6 +176,17 @@ function sentences(text) {
 const TOUCH_ONLY = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
 const forTouch = t => (TOUCH_ONLY ? t.replace(/\bthe space bar\b/g, 'the microphone button') : t);
 
+// What the screen says about keys, said for a touch screen instead (the tablet has no keyboard:
+// its grown-up panel opens with 5 quick taps in the top-left corner).
+if (TOUCH_ONLY) {
+  $('.how').setAttribute('aria-label', 'Hold the microphone button and talk');
+  $('.how .spacebar').className = 'mic-hint';
+  $('#timeUp small').textContent = 'Grown-ups: tap the top-left corner 5 times quickly to add more time.';
+  $('#typeInstead').hidden = false;
+  $('#typeInput').placeholder = 'Type what to build, then tap Go';
+  $('#parentHint').textContent = 'Tap the top-left corner 5 times quickly to open this panel. "Type instead" lets you type what to build.';
+}
+
 function say(text, { caption = text, card = false } = {}) {
   text = forTouch((text || '').trim());
   caption = forTouch(caption);
@@ -190,7 +201,8 @@ function say(text, { caption = text, card = false } = {}) {
 // Make all the stock phrases once, in quiet moments (they're cached on disk afterwards).
 async function warmUp() {
   if (!serverVoice()) return;
-  for (const text of Object.values(LINES).flat().flatMap(sentences)) {
+  // (Through forTouch, as say() sends them: otherwise the tablet makes clips it never plays.)
+  for (const text of Object.values(LINES).flat().map(forTouch).flatMap(sentences)) {
     while (state.busy || voice.current || mic.recording || mic.transcribing) await sleep(2000);
     await prepare(text);
   }
@@ -506,15 +518,22 @@ async function build(body) {
   const filler = setTimeout(() => !heardBack && !body.fix && !timer.overtime && say(line('filler')), state.config?.lead === 'agy' ? 6000 : 4000);
 
   let result = null;
+  let stalled = null;
   try {
     // (peeks: this app can run a page out of sight and send its picture back - see 'peek' below.
     // Not on a computer where taking that picture held everything up: see peeksTooSlow.)
-    const res = await fetch('/api/build', { method: 'POST', headers: { 'content-type': 'application/json', 'x-kidbuild': '1' }, body: JSON.stringify({ ...body, peeks: !state.peeksTooSlow }) });
+    // (The server sends a line at least every 15 s while it builds; nothing for 45 s means it's
+    // stuck, and the buttons mustn't stay locked: stop waiting - the server then stops building too.)
+    const stop = new AbortController();
+    const heardFrom = () => (clearTimeout(stalled), (stalled = setTimeout(() => stop.abort(), 45000)));
+    heardFrom();
+    const res = await fetch('/api/build', { method: 'POST', headers: { 'content-type': 'application/json', 'x-kidbuild': '1' }, body: JSON.stringify({ ...body, peeks: !state.peeksTooSlow }), signal: stop.signal });
+    if (res.status === 409) throw Object.assign(new Error('busy'), { busy: true });
     if (!res.ok) throw new Error((await res.json()).error || res.statusText);
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '';
     for (;;) {
-      const { value, done } = await reader.read();
+      const { value, done } = await reader.read().finally(heardFrom);
       if (done) break;
       buf += value;
       const lines = buf.split('\n');
@@ -561,8 +580,9 @@ async function build(body) {
       }
     }
   } catch (err) {
-    result = { type: 'error', message: err.message };
+    result = { type: 'error', message: err.message, busy: err.busy };
   }
+  clearTimeout(stalled);
   // Try the team's page out of sight before it's shown, and if it crashes, have it repaired first,
   // so the kid never sees a page that crashes (a first look, if one is up, stays meanwhile).
   state.fixing = false; // the server counted the fix's time back up to here; trying it is play time
@@ -585,7 +605,7 @@ async function build(body) {
     console.warn('build failed', result?.message);
     if (!quiet && !timer.overtime) {
       sfx.oops();
-      say(line(result?.blocked ? 'blocked' : 'tangled'));
+      say(line(result?.blocked ? 'blocked' : result?.busy ? 'wait' : 'tangled'));
     }
   } else {
     state.project = { ...state.project, title: result.title, emoji: result.emoji, version: result.version };
@@ -1140,6 +1160,8 @@ const mic = {
 
 async function initMic() {
   if (state.config.stt === 'browser') return initBrowserRecognizer();
+  if (mic.starting) return;
+  mic.starting = true;
   try {
     // Noise suppression is off: it tends to smear small kids' high voices, and whisper copes with
     // background noise better than with those artifacts. Echo cancellation stays on so the
@@ -1153,17 +1175,26 @@ async function initMic() {
       mic.ready = false;
       setTimeout(initMic, 1000);
     });
+    // (The old microphone's nodes are let go first, so they don't pile up, one set per reconnect.)
+    mic.nodes?.forEach(n => n.disconnect());
+    if (mic.nodes) mic.nodes[1].port.onmessage = null;
+    mic.stream?.getTracks().forEach(t => t.stop());
     await audio.audioWorklet.addModule('mic-worklet.js');
     const node = new AudioWorkletNode(audio, 'recorder');
     const silent = audio.createGain();
     silent.gain.value = 0;
-    audio.createMediaStreamSource(stream).connect(node).connect(silent).connect(audio.destination);
+    const source = audio.createMediaStreamSource(stream);
+    source.connect(node).connect(silent).connect(audio.destination);
     node.port.onmessage = e => onSamples(e.data);
+    Object.assign(mic, { nodes: [source, node, silent], stream });
     mic.rate = audio.sampleRate;
     mic.ready = true;
+    micBtn.classList.remove('nomic'); // it's back
   } catch (err) {
     console.warn('no microphone', err);
     micBtn.classList.add('nomic');
+  } finally {
+    mic.starting = false;
   }
 }
 
@@ -1213,6 +1244,7 @@ function pressTalk() {
   if (timer.overtime && !lastAskOpen()) return voice.current || say(line('playOn'));
   if (!mic.ready && !mic.recognizer) {
     sfx.oops();
+    if (state.config.stt !== 'browser' && !mic.starting) initMic(); // (try again: it may be back)
     return say(line('noMic'));
   }
   hush();
@@ -1222,6 +1254,10 @@ function pressTalk() {
   mood('listening');
   micBtn.classList.add('listening');
   Object.assign(mic, { recording: true, tapMode: false, startedAt: performance.now(), speechMs: 0, silenceMs: 0, peak: 0, chunks: [...mic.preroll] });
+  // The 30 s limit in onSamples needs sound to arrive; if the microphone stalls, this one still
+  // stops listening, so the button can never stay stuck on "listening".
+  clearTimeout(mic.safety);
+  mic.safety = setTimeout(() => ((micPointer = null), stopListening()), 31000);
   if (mic.recognizer) mic.recognizer.start();
   warmTeam();
 }
@@ -1248,6 +1284,7 @@ function releaseTalk() {
 async function stopListening() {
   if (!mic.recording) return;
   mic.recording = false;
+  clearTimeout(mic.safety);
   clearTimeout(mic.tail);
   mic.tail = null;
   sfx.stop();
@@ -1392,13 +1429,24 @@ function onPress(el, fn) {
   });
 }
 
+// One finger at a time: a second finger (or a palm) on the button mustn't stop or restart listening.
+let micPointer = null;
 micBtn.addEventListener('pointerdown', e => {
   e.preventDefault();
-  micBtn.setPointerCapture(e.pointerId);
+  if (micPointer !== null) return;
+  micPointer = e.pointerId;
+  try { micBtn.setPointerCapture(e.pointerId); } catch {}
   pressTalk();
 });
-micBtn.addEventListener('pointerup', releaseTalk);
-micBtn.addEventListener('pointercancel', releaseTalk);
+const micLetGo = e => {
+  if (e.pointerId !== micPointer) return;
+  micPointer = null;
+  releaseTalk();
+};
+// (On the window too: if capturing the finger failed, it may be let go of off the button.)
+addEventListener('pointerup', micLetGo);
+addEventListener('pointercancel', micLetGo);
+micBtn.addEventListener('lostpointercapture', micLetGo);
 
 onPress($('#undoBtn'), async () => {
   if (state.busy) return say(line('wait'));
@@ -1451,7 +1499,9 @@ async function openGallery() {
     card.innerHTML = '<span class="emoji"></span><span class="name"></span>';
     card.querySelector('.emoji').textContent = p.emoji;
     card.querySelector('.name').textContent = p.title;
-    onPress(card, async () => {
+    // (On a touch screen, opened on a tap rather than the moment a finger lands, so a finger
+    // can scroll the gallery without opening whatever it started on.)
+    (TOUCH_ONLY ? (el, fn) => el.addEventListener('click', fn) : onPress)(card, async () => {
       hush();
       const r = await api('/api/open', { id: p.id });
       if (!r.project) return;
@@ -1504,7 +1554,7 @@ for (const type of ['keydown', 'keyup']) {
   document.addEventListener(type, e => {
     if (/^F\d+$/.test(e.key)) e.preventDefault(); // F1 opens Chrome's help page over the whole app
     if (e.target.closest?.('#typeBox, #parent')) {
-      if (e.target.id === 'typeInput' && type === 'keydown' && (e.code === 'Enter' || e.code === 'NumpadEnter')) {
+      if (e.target.id === 'typeInput' && type === 'keydown' && (e.code === 'Enter' || e.code === 'NumpadEnter' || e.key === 'Enter')) { // (a screen keyboard's Enter often has no code)
         e.preventDefault();
         return $('#typeBox').requestSubmit();
       }
@@ -1722,6 +1772,11 @@ $('#parentForm').addEventListener('submit', async e => {
   if (sttChanged) location.reload();
 });
 $('#parentClose').addEventListener('click', closeOverlays);
+// (For a grown-up with no hardware Enter key - the tablet - to type a request instead of saying it.)
+$('#typeInstead').addEventListener('click', () => {
+  closeOverlays();
+  openTypeBox();
+});
 $('#voicePreview').addEventListener('click', async () => {
   const f = $('#parentForm');
   state.config = await api('/api/config', { tts: f.tts.value, voice: f.voice.value });

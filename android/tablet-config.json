@@ -17,5 +17,10 @@
   "keepOpen": true,
   "speech": {
     "resident": true
+  },
+  "piper": {
+    "voice": "vendor/piper/sparky.onnx",
+    "speaker": 810,
+    "lengthScale": 1.0
   }
 }

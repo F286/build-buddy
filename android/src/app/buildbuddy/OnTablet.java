@@ -3,7 +3,11 @@ package app.buildbuddy;
 // Build Buddy running on the tablet itself, with no computer: the app's assets carry a tiny Linux
 // (run by proot), Node, the Build Buddy server and its speech engines; Claude Code is Anthropic's
 // own release, downloaded on first start. The server is kept running, and started again if it
-// ever stops. Everything it keeps (the creations) is in files/rt/root/bb/data.
+// ever stops.
+//   files/rt/    the runtime from the app's assets: replaced as a whole when the app is updated
+//   files/keep/  what must survive updates, shown inside the runtime by proot: data/ (the kids'
+//                creations) at /bb/data, claude/ and agy/ (downloads) at /opt/claude and /opt/agy,
+//                home/ (sign-ins, settings) at /home, config.json (grown-up panel settings)
 
 import android.content.Context;
 import android.content.res.AssetManager;
@@ -34,7 +38,7 @@ class OnTablet {
 
     private final Context ctx;
     private final String runtimeVersion;
-    final File rt, root, bin, log;
+    final File rt, root, bin, log, keep;
     private volatile Process server;
     private volatile boolean keepRunning;
     private volatile String token = "";
@@ -46,8 +50,25 @@ class OnTablet {
         root = new File(rt, "root");
         runtimeVersion = assetText("runtime.version").trim();
         bin = new File(rt, "bin");
-        log = new File(rt, "server.log");
+        keep = new File(this.ctx.getFilesDir(), "keep");
+        log = new File(this.ctx.getFilesDir(), "server.log");
+        token = prefs().getString("token", "");
     }
+
+    // Only this app's web view may use the server: other apps on the tablet can reach 127.0.0.1 too,
+    // so the page carries a secret cookie the server checks (server/main.mjs).
+    String secret() {
+        String k = prefs().getString("secret", "");
+        if (k.isEmpty()) {
+            byte[] b = new byte[24];
+            new java.security.SecureRandom().nextBytes(b);
+            k = android.util.Base64.encodeToString(b, android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING);
+            prefs().edit().putString("secret", k).commit();
+        }
+        return k;
+    }
+
+    private android.content.SharedPreferences prefs() { return ctx.getSharedPreferences("buildbuddy", Context.MODE_PRIVATE); }
 
     boolean hasRuntime() { return !runtimeVersion.isEmpty(); }
 
@@ -67,58 +88,90 @@ class OnTablet {
     }
 
     boolean installed() { return new File(rt, ".runtime-" + runtimeVersion).exists() && claudeBin().canExecute(); }
-    File claudeBin() { return new File(root, "opt/claude/claude"); }
+    File claudeBin() { return new File(keep, "claude/claude"); }
 
     // ---- Installing (first start, and after an app update) ------------------------------------
 
-    synchronized void install(Progress p) throws IOException {
-        File mark = new File(rt, ".runtime-" + runtimeVersion);
-        if (!mark.exists()) {
-            p.say("Unpacking Build Buddy (a few minutes, only the first time)…");
-            File data = new File(root, "bb/data");
-            File keep = new File(ctx.getFilesDir(), "data-kept");
-            // The kids' creations survive an update of the app.
-            if (data.isDirectory()) { deleteTree(keep); if (!data.renameTo(keep)) throw new IOException("can't keep data"); }
-            // ...and so do the downloads and sign-ins (Claude Code, Gemini, their settings in home/).
-            String[] keepDirs = {"opt/claude", "opt/agy", "home"};
-            for (String k : keepDirs) {
-                File from = new File(root, k), to = new File(ctx.getFilesDir(), "kept-" + k.replace('/', '-'));
-                deleteTree(to);
-                if (from.isDirectory()) from.renameTo(to);
+    private final Object installing = new Object();
+
+    void install(Progress p) throws IOException {
+        synchronized (installing) {
+            keep.mkdirs();
+            migrateOldLayout();
+            File mark = new File(rt, ".runtime-" + runtimeVersion);
+            if (!mark.exists()) {
+                p.say("Unpacking Build Buddy (a few minutes, only the first time)…");
+                long need = 2_000_000_000L;
+                if (ctx.getFilesDir().getUsableSpace() < need) throw new IOException("the tablet needs about 2 GB free (it has " + (ctx.getFilesDir().getUsableSpace() >> 20) + " MB)");
+                // Unpacked beside the old one, then swapped in: an interrupted unpack just starts again.
+                File fresh = new File(ctx.getFilesDir(), "rt.new"), old = new File(ctx.getFilesDir(), "rt.old");
+                deleteTree(fresh);
+                deleteTree(old);
+                fresh.mkdirs();
+                try (InputStream in = new GZIPInputStream(new BufferedInputStream(ctx.getAssets().open("runtime.tar.gz"), 1 << 16), 1 << 16)) {
+                    untar(in, fresh, p, "Unpacking Build Buddy");
+                }
+                new File(fresh, "root/tmp").mkdirs();
+                new FileOutputStream(new File(fresh, ".runtime-" + runtimeVersion)).close();
+                if (rt.exists() && !rt.renameTo(old)) throw new IOException("can't replace the old Build Buddy");
+                if (!fresh.renameTo(rt)) throw new IOException("can't put Build Buddy in place");
+                deleteTree(old);
             }
-            deleteTree(rt);
-            rt.mkdirs();
-            AssetManager am = ctx.getAssets();
-            try (InputStream in = new GZIPInputStream(new BufferedInputStream(am.open("runtime.tar.gz"), 1 << 16), 1 << 16)) {
-                untar(in, rt, p, "Unpacking Build Buddy");
-            }
-            new File(root, "bb").mkdirs();
-            if (keep.isDirectory()) keep.renameTo(data);
-            for (String k : keepDirs) {
-                File from = new File(ctx.getFilesDir(), "kept-" + k.replace('/', '-')), to = new File(root, k);
-                if (from.isDirectory()) { deleteTree(to); to.getParentFile().mkdirs(); from.renameTo(to); }
-            }
-            new File(root, "tmp").mkdirs();
-            new FileOutputStream(mark).close();
+            for (String d : new String[]{"data", "claude", "agy", "home"}) new File(keep, d).mkdirs();
+            File cfg = new File(keep, "config.json");
+            if (!cfg.exists()) copy(new File(root, "opt/kidbuild/config.json"), cfg); // (the tablet's settings to start with)
+            if (!claudeBin().canExecute()) downloadClaude(p);
         }
-        if (!claudeBin().canExecute()) downloadClaude(p);
+    }
+
+    // Before keep/ existed, everything lived inside the runtime folder.
+    private void migrateOldLayout() {
+        String[][] moves = {{"rt/root/bb/data", "keep/data"}, {"rt/root/opt/claude", "keep/claude"}, {"rt/root/opt/agy", "keep/agy"}, {"rt/root/home", "keep/home"}};
+        for (String[] m : moves) {
+            File from = new File(ctx.getFilesDir(), m[0]), to = new File(ctx.getFilesDir(), m[1]);
+            if (from.isDirectory() && !isSymlinkQuiet(from)) {
+                String[] in = to.list();
+                if (in == null || in.length == 0) { deleteTree(to); from.renameTo(to); }
+            }
+        }
+        File oldLog = new File(rt, "server.log");
+        if (oldLog.exists()) oldLog.delete();
+    }
+
+    private static boolean isSymlinkQuiet(File f) {
+        try { return isSymlink(f); } catch (IOException e) { return false; }
     }
 
     private void downloadClaude(Progress p) throws IOException {
         p.say("Downloading Claude Code from Anthropic…");
         String meta = readUrl(CLAUDE_PKG + "/latest");
-        Matcher m = Pattern.compile("\"tarball\"\\s*:\\s*\"([^\"]+)\"").matcher(meta);
-        if (!m.find()) throw new IOException("no Claude Code release found");
-        File dir = new File(root, "opt/claude");
-        File part = new File(root, "opt/claude.part");
+        Matcher m = Pattern.compile("\"tarball\"\\s*:\\s*\"(https://registry\\.npmjs\\.org/[^\"]+)\"").matcher(meta);
+        Matcher sum = Pattern.compile("\"integrity\"\\s*:\\s*\"sha512-([^\"]+)\"").matcher(meta);
+        if (!m.find() || !sum.find()) throw new IOException("no Claude Code release found");
+        File dir = new File(keep, "claude");
+        File part = new File(keep, "claude.part");
         deleteTree(part);
         part.mkdirs();
+        File tgz = new File(part, "claude.tgz");
         HttpURLConnection c = open(m.group(1));
-        long total = c.getContentLengthLong();
-        try (InputStream raw = c.getInputStream()) {
-            InputStream counted = new CountingStream(raw, total, p, "Downloading Claude Code");
-            untar(new GZIPInputStream(new BufferedInputStream(counted, 1 << 16), 1 << 16), part, null, null);
+        java.security.MessageDigest md;
+        try { md = java.security.MessageDigest.getInstance("SHA-512"); } catch (Exception e) { throw new IOException(e); }
+        try (InputStream in = new CountingStream(c.getInputStream(), c.getContentLengthLong(), p, "Downloading Claude Code");
+             OutputStream o = new FileOutputStream(tgz)) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) { md.update(buf, 0, n); o.write(buf, 0, n); }
         }
+        // npm's own checksum of the package: a broken or tampered download isn't used.
+        if (!android.util.Base64.encodeToString(md.digest(), android.util.Base64.NO_WRAP).equals(sum.group(1))) {
+            deleteTree(part);
+            throw new IOException("the Claude Code download didn't check out - try again");
+        }
+        p.say("Unpacking Claude Code…");
+        try (InputStream in = new GZIPInputStream(new BufferedInputStream(new java.io.FileInputStream(tgz), 1 << 16), 1 << 16)) {
+            untar(in, part, null, null);
+        }
+        tgz.delete();
         File exe = new File(part, "package/claude");
         if (!exe.isFile() || exe.length() < 10_000_000) throw new IOException("the Claude Code download was incomplete");
         exe.setExecutable(true, false);
@@ -129,7 +182,15 @@ class OnTablet {
 
     // ---- Running ------------------------------------------------------------------------------
 
-    void setToken(String t) { token = t == null ? "" : t.trim(); }
+    // The Claude sign-in is kept in the app's settings, so a server Android starts again by itself
+    // (after it was stopped to free memory) still has it. A new token starts the server afresh.
+    void setToken(String t) {
+        String n = t == null ? "" : t.trim();
+        if (n.equals(token)) return;
+        token = n;
+        prefs().edit().putString("token", n).apply();
+        if (keepRunning) { stop(); start(); }
+    }
 
     private int generation = 0;
 
@@ -172,8 +233,10 @@ class OnTablet {
         Process p = server;
         server = null;
         if (p != null) {
-            p.destroy();
-            try { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly(); } catch (InterruptedException ignored) {}
+            p.destroy(); // (proot --kill-on-exit takes Node, Claude and the speech engines with it)
+            new Thread(() -> {
+                try { if (!p.waitFor(4, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly(); } catch (InterruptedException ignored) {}
+            }, "stop-server").start();
         }
         if (keeper != null) keeper.interrupt();
         keeper = null;
@@ -188,11 +251,32 @@ class OnTablet {
         }
     }
 
+    // Anything left running from an earlier server (if the app was killed hard, its children can
+    // outlive it): stopped before a new one starts, so they don't hold the port or the memory.
+    private void killLeftovers() {
+        int me = android.os.Process.myPid(), uid = android.os.Process.myUid();
+        File[] procs = new File("/proc").listFiles();
+        if (procs == null) return;
+        for (File d : procs) {
+            int pid;
+            try { pid = Integer.parseInt(d.getName()); } catch (NumberFormatException e) { continue; }
+            if (pid == me) continue;
+            try {
+                if (Os.stat(d.getPath()).st_uid != uid) continue;
+                String cmd = new String(java.nio.file.Files.readAllBytes(new File(d, "cmdline").toPath()), "UTF-8");
+                if (cmd.startsWith("app.buildbuddy")) continue; // (this app's own processes)
+                android.os.Process.killProcess(pid);
+            } catch (Exception ignored) {}
+        }
+    }
+
     private Process launch() throws IOException {
+        if (server == null) killLeftovers();
         ProcessBuilder pb = inRuntime("/opt/kidbuild", "/opt/node/bin/node", "/opt/kidbuild/server/main.mjs", "--no-browser");
         Map<String, String> env = pb.environment();
         env.put("KIDBUILD_DATA", "/bb/data");
         env.put("KIDBUILD_ON_TABLET", "1");
+        env.put("KIDBUILD_SECRET", secret());
         if (!token.isEmpty()) env.put("CLAUDE_CODE_OAUTH_TOKEN", token);
         pb.redirectErrorStream(true);
         rotateLog();
@@ -211,6 +295,12 @@ class OnTablet {
             if (new File(b).exists()) { cmd.add("-b"); cmd.add(b); }
         }
         cmd.add("-b"); cmd.add("/system/bin/sh:/bin/sh");
+        String k = keep.getAbsolutePath();
+        cmd.add("-b"); cmd.add(k + "/data:/bb/data");
+        cmd.add("-b"); cmd.add(k + "/claude:/opt/claude");
+        cmd.add("-b"); cmd.add(k + "/agy:/opt/agy");
+        cmd.add("-b"); cmd.add(k + "/home:/home");
+        cmd.add("-b"); cmd.add(k + "/config.json:/opt/kidbuild/config.json");
         cmd.add("-w"); cmd.add(cwd);
         for (String c : command) cmd.add(c);
         writeResolvConf();
@@ -244,9 +334,9 @@ class OnTablet {
 
     private static final String AGY_MANIFEST = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json";
 
-    File agyBin() { return new File(root, "opt/agy/agy"); }
+    File agyBin() { return new File(keep, "agy/agy"); }
 
-    boolean geminiSignedIn() { return new File(root, "home/.gemini/jetski-standalone-oauth-token").length() > 0; }
+    boolean geminiSignedIn() { return new File(keep, "home/.gemini/jetski-standalone-oauth-token").length() > 0 || new File(keep, "home/.buildbuddy-gemini-ok").exists(); }
 
     synchronized void downloadAgy(Progress p) throws IOException {
         if (agyBin().canExecute()) return;
@@ -255,7 +345,7 @@ class OnTablet {
         Matcher u = Pattern.compile("\"url\"\\s*:\\s*\"([^\"]+)\"").matcher(meta);
         Matcher h = Pattern.compile("\"sha512\"\\s*:\\s*\"([0-9a-f]+)\"").matcher(meta);
         if (!u.find() || !h.find()) throw new IOException("no Gemini release found");
-        File part = new File(root, "opt/agy.part");
+        File part = new File(keep, "agy.part");
         deleteTree(part);
         part.mkdirs();
         File tgz = new File(part, "agy.tar.gz");
@@ -276,7 +366,7 @@ class OnTablet {
         File exe = new File(part, "antigravity");
         if (!exe.isFile()) { File[] fs = part.listFiles(); if (fs != null) for (File f : fs) if (f.isFile() && f.length() > 10_000_000) exe = f; }
         if (!exe.isFile()) throw new IOException("the Gemini download was incomplete");
-        File dir = new File(root, "opt/agy");
+        File dir = new File(keep, "agy");
         deleteTree(dir);
         dir.mkdirs();
         if (!exe.renameTo(agyBin())) throw new IOException("can't put Gemini in place");
@@ -293,8 +383,7 @@ class OnTablet {
             try {
                 downloadAgy(what -> {});
                 cancelGeminiSignIn();
-                new File(root, "home").mkdirs();
-                ProcessBuilder pb = inRuntime("/home", "/opt/agy/agy", "models");
+                ProcessBuilder pb = inRuntime("/home", "/opt/agy/agy", "-p", "Reply with just the word ok.");
                 pb.redirectErrorStream(true);
                 Process pr = pb.start();
                 signIn = pr;
@@ -309,8 +398,9 @@ class OnTablet {
                 }
                 int code = pr.waitFor();
                 signIn = null;
-                boolean ok = code == 0 && geminiSignedIn();
-                if (!ok && !sent && code == 0) ok = true; // (already signed in: no address was asked for)
+                // (agy keeps its sign-in itself; this mark only tells the setup screen it worked)
+                boolean ok = code == 0;
+                if (ok) new FileOutputStream(new File(keep, "home/.buildbuddy-gemini-ok")).close();
                 appendLog("gemini sign-in exit " + code + ": " + all.toString().replaceAll("https://\\S+", "<url>"));
                 cb.done(ok, ok ? "Gemini is signed in." : all.toString().contains("timed out") ? "That took too long - tap Sign in again." : "Gemini sign-in didn't finish.");
             } catch (Exception e) {
@@ -340,7 +430,7 @@ class OnTablet {
 
     // Linux programs ask the DNS servers in /etc/resolv.conf; Android keeps its own list, so it's
     // written there before each start (with public ones after, in case).
-    private void writeResolvConf() {
+    void writeResolvConf() {
         StringBuilder b = new StringBuilder();
         try {
             android.net.ConnectivityManager cm = (android.net.ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);

@@ -4,6 +4,7 @@
 //   node server/main.mjs --window     server + normal app window (for grown-ups testing)
 //   node server/main.mjs --no-browser server only; open http://127.0.0.1:4321 yourself
 //   add --debug to let Chrome DevTools tooling attach to the browser on port 9222
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -18,7 +19,7 @@ import * as team from './team.mjs';
 import * as solo from './solo.mjs';
 import * as agents from './agents.mjs';
 import * as tablets from './tablets.mjs';
-import { findBin, leadBrain, installed, stopRuns } from './bins.mjs';
+import { findBin, leadBrain, installed, stopRuns, giveUp, carryOn } from './bins.mjs';
 
 const PUBLIC = path.join(ROOT, 'public');
 const MIME = {
@@ -31,6 +32,11 @@ const MIME = {
   '.json': 'application/json',
 };
 const args = new Set(process.argv.slice(2));
+const SECRET = process.env.KIDBUILD_SECRET || '';
+const hasSecret = req => {
+  const m = /(?:^|;\s*)bbkey=([^;]+)/.exec(req.headers.cookie || '');
+  return Boolean(m) && m[1].length === SECRET.length && crypto.timingSafeEqual(Buffer.from(m[1]), Buffer.from(SECRET));
+};
 const port = config().port;
 
 function send(res, status, body, type = 'application/json') {
@@ -185,23 +191,58 @@ const routes = {
     if (ai.isBusy()) return send(res, 409, { error: 'busy' });
     if (timeIsUp() && !(grace && text && graceAllowed())) return send(res, 423, { error: 'time is up' });
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
+    let over = false;
     const emit = ev => {
-      if (!res.destroyed) res.write(JSON.stringify(ev) + '\n');
+      if (!over && !res.destroyed) res.write(JSON.stringify(ev) + '\n');
     };
     const started = Date.now();
     const endsAt = timerEndsAt;
+    // A build never takes forever: when the Wi-Fi drops, each brain (and the next one that takes
+    // over, and the fix after it) can wait out its own time limit, minutes on end, with every button
+    // locked. Past this limit - or when the page stops waiting - everything building stops, so the
+    // kid hears "try again" and the very next request is built (not turned away as busy).
+    const limitSec = config().buildLimitSec ?? Math.max(300, config().timeoutSec * 1.5);
+    let gaveUp = null;
+    const stopAll = why => {
+      if (gaveUp || over) return;
+      gaveUp = why;
+      console.error(`build given up: ${why}`);
+      giveUp();
+      ai.stopAgy();
+      agents.stop();
+      solo.stop();
+      team.stopPrograms();
+      // (Should a brain not notice it was stopped, the page is still answered, and building
+      // isn't left switched off.)
+      setTimeout(() => {
+        if (over) return;
+        carryOn();
+        emit({ type: 'error', message: `gave up: ${why}` });
+        over = true;
+        res.end();
+      }, 15000);
+    };
+    const limit = setTimeout(() => stopAll(`took longer than ${limitSec}s`), limitSec * 1000);
+    const keepAlive = setInterval(() => emit({ type: 'alive' }), 15000); // (the page knows it's still at work)
+    res.on('close', () => !over && stopAll('the page stopped waiting'));
     try {
       await ai.build({ text: text?.trim(), alt: alt?.trim(), fix, last: Boolean(grace && timeIsUp()), peeks: Boolean(peeks) }, emit);
     } catch (err) {
       console.error('build failed:', err.message);
-      emit({ type: 'error', message: err.message, blocked: /safety filter/i.test(err.message) });
+      emit({ type: 'error', message: gaveUp ? `gave up: ${gaveUp}` : err.message, blocked: !gaveUp && /safety filter/i.test(err.message) });
+    } finally {
+      clearTimeout(limit);
+      clearInterval(keepAlive);
+      if (gaveUp) carryOn();
     }
+    if (over) return; // (already answered, above)
     // Fixing a wobbly bit doesn't use up play time: add it back (unless a grown-up changed the
     // limit meanwhile).
-    if (fix && endsAt && timerEndsAt === endsAt) {
+    if (!gaveUp && fix && endsAt && timerEndsAt === endsAt) {
       setTimerEnd(endsAt + (Date.now() - started));
       emit({ type: 'timer', ...timerInfo() });
     }
+    over = true;
     res.end();
   },
 
@@ -371,6 +412,9 @@ const server = http.createServer(async (req, res) => {
   const host = (req.headers.host || '').replace(/:\d+$/, '');
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(host)) return send(res, 403, { error: 'forbidden' });
   if (req.method === 'POST' && req.headers['x-kidbuild'] !== '1') return send(res, 403, { error: 'forbidden' });
+  // On the tablet any app can reach 127.0.0.1, so the app's own web view carries a secret cookie
+  // (android/.../OnTablet.java) and nothing else may use the API (and with it the subscription).
+  if (SECRET && (req.url || '').startsWith('/api/') && !hasSecret(req)) return send(res, 403, { error: 'forbidden' });
 
   const url = new URL(req.url, `http://${req.headers.host}`);
   const route = routes[`${req.method} ${url.pathname}`];

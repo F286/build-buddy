@@ -70,16 +70,25 @@ const runs = new Set(); // programs run() started that are still running
 // Build Buddy is quitting: they stop now, and no program is started from then on (the brains' own
 // starters ask isQuitting() too), so no other brain takes over from the ones stopped.
 let quitting = false;
-export const isQuitting = () => quitting;
+// (Also while a build that took far too long is given up - giveUp() - so that no other brain takes
+// over from the ones stopped, until carryOn().)
+let givingUp = false;
+export const isQuitting = () => quitting || givingUp;
 export function stopRuns() {
   quitting = true;
   for (const child of runs) child.kill('SIGKILL');
   runs.clear();
 }
+export function giveUp() {
+  givingUp = true;
+  for (const child of runs) child.kill('SIGKILL');
+  runs.clear();
+}
+export const carryOn = () => (givingUp = false);
 
 export function run(bin, args, { input = '', cwd, env, timeoutSec = 120, onStdout } = {}) {
   return new Promise((resolve, reject) => {
-    if (quitting) return reject(new Error('Build Buddy is quitting'));
+    if (quitting || givingUp) return reject(new Error('Build Buddy is quitting'));
     const child = spawn(bin, args, {
       cwd,
       env: { ...process.env, ...env },

@@ -132,6 +132,22 @@ button {
   box-shadow: 0 8px 0 #c9cde3;
   animation: press 2.4s ease-in-out infinite;
 }
+/* On a touch screen: the microphone button, pressed, instead of the space bar. */
+.mic-hint {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: var(--coral);
+  box-shadow: 0 8px 0 var(--coral-dark);
+  animation: press-mic 2.4s ease-in-out infinite;
+}
+.mic-hint::before { content: '🎤'; position: absolute; inset: 0; display: grid; place-items: center; font-size: 46px; }
+.mic-hint .finger { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); font-size: 58px; line-height: 1; }
+@keyframes press-mic {
+  0%, 30%, 100% { transform: translateY(0); box-shadow: 0 8px 0 var(--coral-dark); }
+  40%, 85% { transform: translateY(6px); box-shadow: 0 2px 0 var(--coral-dark); }
+}
 .spacebar .finger {
   position: absolute;
   left: 50%;
@@ -316,6 +332,7 @@ button {
 .teal { background: var(--teal); }
 
 #micBtn {
+  touch-action: none; /* a held finger is a press, never a scroll or zoom */
   position: relative;
   width: 108px;
   height: 108px;

@@ -80,6 +80,14 @@ function startEars({ model, threads }) {
   };
   worker.on('error', fail);
   worker.on('exit', code => fail(new Error(`listening stopped (${code})`)));
+  // A load that fails (or never finishes) mustn't break listening until a restart: stop this
+  // worker and forget it, so the next use tries loading again.
+  const loading = setTimeout(() => readyReject(new Error('listening took too long to load')), 120_000);
+  ready.then(() => clearTimeout(loading), () => {
+    clearTimeout(loading);
+    if (ears?.worker === worker) ears = null;
+    worker.terminate();
+  });
   ears = { worker, ready, pending, key: `${model}|${threads}` };
   return ears;
 }
@@ -110,29 +118,33 @@ export async function hear(file, p) {
 
 // ---- Talking --------------------------------------------------------------------------------
 
-let mouth = null; // { child, queue: [{ file, resolve, reject, timer }], key }
+let mouth = null; // { child, waiting: Map(file -> { resolve, reject, timer }), key }
 
 function startMouth({ bin, voice, lengthScale }) {
   const child = spawn(bin, ['-m', voice, '--json-input', '--length_scale', String(lengthScale), '--sentence_silence', '0.25'], {
     env: { ...process.env, LD_LIBRARY_PATH: [path.dirname(bin), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':') },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  const m = { child, queue: [], key: `${bin}|${voice}|${lengthScale}`, buf: '' };
+  const m = { child, waiting: new Map(), key: `${bin}|${voice}|${lengthScale}`, buf: '', heardAt: Date.now() };
   const failAll = err => {
-    for (const q of m.queue) { clearTimeout(q.timer); q.reject(err); }
-    m.queue = [];
+    for (const q of m.waiting.values()) { clearTimeout(q.timer); q.reject(err); }
+    m.waiting.clear();
     if (mouth === m) mouth = null;
   };
-  // Piper prints each finished file's path on a line of its own, in order.
+  // Piper prints each finished file's path on a line of its own. Match by that path, not by
+  // order: if Piper skips a sentence (an error on one line), the later ones still get their own
+  // file instead of each getting the one before it.
   child.stdout.on('data', d => {
     m.buf += d;
+    m.heardAt = Date.now();
     let nl;
     while ((nl = m.buf.indexOf('\n')) >= 0) {
       const line = m.buf.slice(0, nl).trim();
       m.buf = m.buf.slice(nl + 1);
       if (!line) continue;
-      const q = m.queue.shift();
-      if (q) { clearTimeout(q.timer); q.resolve(); }
+      const file = m.waiting.has(line) ? line : [...m.waiting.keys()].find(f => path.basename(f) === path.basename(line));
+      const q = file && m.waiting.get(file);
+      if (q) { m.waiting.delete(file); clearTimeout(q.timer); q.resolve(); }
     }
   });
   child.stderr.on('data', () => {});
@@ -148,11 +160,15 @@ export function say(text, file, opts) {
   if (mouth && mouth.key !== key) { mouth.child.kill(); mouth = null; }
   const m = mouth || startMouth(opts);
   return new Promise((resolve, reject) => {
+    const sentAt = Date.now();
+    // Only this sentence fails when it takes too long. If Piper hasn't finished anything at all
+    // since it was sent, it's stuck: stop it (everything waiting fails) and it starts afresh next time.
     const timer = setTimeout(() => {
+      m.waiting.delete(file);
       reject(new Error('the voice took too long'));
-      m.child.kill(); // (stuck: everything waiting fails, and it starts afresh next time)
+      if (m.heardAt < sentAt) m.child.kill();
     }, 45_000);
-    m.queue.push({ resolve, reject, timer });
+    m.waiting.set(file, { resolve, reject, timer });
     m.child.stdin.write(JSON.stringify({ text, output_file: file, ...(opts.speaker != null && { speaker_id: opts.speaker }) }) + '\n');
   });
 }

@@ -269,7 +269,18 @@ function leadFirst(c) {
   return c;
 }
 
-let current = leadFirst(withRunTeam(merge(DEFAULTS, readUserConfig())));
+// config.base.json (next to config.json, optional): settings for this kind of install that sit
+// between the defaults and the user's own - the tablet's (android/tablet-config.json) ship that way,
+// so an app update brings new tablet settings without losing what a grown-up chose in the panel.
+const BASE = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(ROOT, 'config.base.json'), 'utf8'));
+  } catch {
+    return {};
+  }
+})();
+const BASED = merge(DEFAULTS, BASE);
+let current = leadFirst(withRunTeam(merge(BASED, readUserConfig())));
 if (process.env.KIDBUILD_BACKENDS) current.backends = process.env.KIDBUILD_BACKENDS.split(',').map(s => s.trim());
 if (process.env.KIDBUILD_PORT) current.port = Number(process.env.KIDBUILD_PORT);
 
@@ -311,7 +322,7 @@ export function saveConfig(patch) {
   const user = merge(readUserConfig(), patch);
   fs.writeFileSync(FILE, JSON.stringify(user, null, 2) + '\n');
   if ((patch.team && 'enabled' in patch.team) || (patch.solo && 'enabled' in patch.solo)) runMode = null;
-  current = leadFirst(withRunTeam(merge(DEFAULTS, user)));
+  current = leadFirst(withRunTeam(merge(BASED, user)));
   // (KIDBUILD_BACKENDS stays this run's brains until a grown-up picks others in the panel.)
   if (patch.backends) delete process.env.KIDBUILD_BACKENDS;
   else if (process.env.KIDBUILD_BACKENDS) current.backends = process.env.KIDBUILD_BACKENDS.split(',').map(s => s.trim());
@@ -324,8 +335,11 @@ export function resolvePath(p) {
 
 // On the tablet (or with "touchOnly": true) the kid has only a touchscreen: every AI is told so,
 // so that what it says and builds never needs keys.
+export function touchOnly() {
+  return Boolean(config().touchOnly ?? process.env.KIDBUILD_ON_TABLET === '1');
+}
+
 export function deviceNote() {
-  const c = config();
-  if (!(c.touchOnly ?? process.env.KIDBUILD_ON_TABLET === '1')) return '';
+  if (!touchOnly()) return '';
   return `\n\nThis kid uses a touchscreen tablet: there is no keyboard and no mouse. Whatever you build must be played entirely by tapping, holding and dragging with a finger (big targets, nothing that needs hovering), and when you tell the kid how to play, talk only about tapping, holding and dragging - never about keys, arrow keys, clicking or the mouse. (The arrow keys can still work, but never mention them.)`;
 }

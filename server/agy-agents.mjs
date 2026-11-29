@@ -221,7 +221,7 @@ ${worldRules()}
 ${buildingRules()}
 
 # This creation
-${asked ? `The kid asked for: "${asked}"` : ''}${latest ? `\nThen they said: "${latest}"` : ''}${look ? `\nThe look: ${look}.` : ''}${freshLook ? `\n(If the lead is making a fresh new page instead, its look is: ${freshLook}.)` : ''}
+${asked ? `The kid asked for: "${asked}"` : ''}${latest ? `\nThen they said: "${latest}"` : ''}${look ? `\nThe look: ${look}.` : ''}${freshLook ? `\n(If the lead is making a fresh new page instead, its look is: ${freshLook}.)` : ''}${deviceNote()}
 `;
 }
 

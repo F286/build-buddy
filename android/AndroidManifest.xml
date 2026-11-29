@@ -7,6 +7,7 @@
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <application android:label="Build Buddy" android:icon="@mipmap/icon"
       android:usesCleartextTraffic="true" android:hardwareAccelerated="true"
       android:allowBackup="false" android:extractNativeLibs="true" android:largeHeap="true" android:debuggable="true">

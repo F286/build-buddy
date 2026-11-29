@@ -282,6 +282,11 @@ public class MainActivity extends Activity {
 
     private void showPage() {
         showingPage = true;
+        if (onTablet()) {
+            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+            cm.setCookie(pageUrl(), "bbkey=" + ServerService.tablet(this).secret() + "; Path=/; HttpOnly; SameSite=Strict");
+            cm.flush();
+        }
         if (web == null) {
             WebView.setWebContentsDebuggingEnabled(true);
             web = new WebView(this);
@@ -313,6 +318,18 @@ public class MainActivity extends Activity {
                     if (req.isForMainFrame()) waiting();
                 }
 
+                // The page's renderer died (out of memory on this small tablet, usually because of a
+                // creation): make a fresh web view and load the page again, instead of closing the app.
+                @Override
+                public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                    if (view == web) {
+                        web = null;
+                        try { view.destroy(); } catch (Exception ignored) {}
+                        ui.postDelayed(() -> { if (showingPage) showPage(); }, 500);
+                    }
+                    return true;
+                }
+
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                     return !req.getUrl().toString().startsWith(pageUrl()); // (stay in Build Buddy)
@@ -338,6 +355,13 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onCloseWindow(WebView w) { finish(); }
+
+                // A creation's alert()/confirm()/prompt() would open a system dialog over the kid's
+                // screen (and wait for a grown-up): quietly say no instead.
+                @Override public boolean onJsAlert(WebView v, String u, String m, android.webkit.JsResult r) { r.cancel(); return true; }
+                @Override public boolean onJsConfirm(WebView v, String u, String m, android.webkit.JsResult r) { r.cancel(); return true; }
+                @Override public boolean onJsPrompt(WebView v, String u, String m, String d, android.webkit.JsPromptResult r) { r.cancel(); return true; }
+                @Override public boolean onJsBeforeUnload(WebView v, String u, String m, android.webkit.JsResult r) { r.confirm(); return true; }
             });
         }
         setContentView(web);
@@ -373,6 +397,11 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        if (!ok && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) && !micHelpShown) {
+            // "Don't ask again": Android won't ask any more, so show the grown-up where to turn it on.
+            micHelpShown = true;
+            ui.post(this::showMicHelp);
+        }
         if (loadAfterAsking) {
             loadAfterAsking = false;
             if (showingPage && web != null) web.loadUrl(pageUrl());
@@ -382,6 +411,32 @@ public class MainActivity extends Activity {
             else pendingMic.deny();
             pendingMic = null;
         }
+    }
+
+    private boolean micHelpShown = false;
+
+    private void showMicHelp() {
+        showingPage = false;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(60, 60, 60, 60);
+        box.setBackgroundColor(Color.parseColor("#eef4ff"));
+        box.addView(text("\uD83C\uDFA4 Build Buddy needs the microphone to hear the kids.\n\nGrown-ups: tap the button, then Permissions \u2192 Microphone \u2192 Allow. Then come back.", 22));
+        Button open = new Button(this);
+        open.setText("Open Build Buddy's settings");
+        open.setTextSize(22);
+        open.setOnClickListener(v -> {
+            try {
+                startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getPackageName())));
+            } catch (Exception ignored) {}
+        });
+        box.addView(open);
+        Button go = new Button(this);
+        go.setText("Back to Build Buddy");
+        go.setTextSize(22);
+        go.setOnClickListener(v -> { micHelpShown = false; if (onTablet()) startHere(); else showPage(); });
+        box.addView(go);
+        setContentView(box);
     }
 
     class Bridge {
@@ -398,6 +453,9 @@ public class MainActivity extends Activity {
 
     private void showSettings(String note) {
         showingPage = false;
+        // (Full screen, the on-screen keyboard would cover the fields: settings show the bars.)
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
         ui.removeCallbacks(retry);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -433,7 +491,8 @@ public class MainActivity extends Activity {
                 compBox.setVisibility("tablet".equals(chosen[0]) ? View.GONE : View.VISIBLE);
             });
             hereBox.addView(text("Sign-in for Claude: on any computer with Claude Code, run  claude setup-token  and paste the token it shows (it starts with sk-ant-).", 16));
-            tok = field(hereBox, "Claude token", token, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+            // (hidden: the kids can reach this screen)
+            tok = field(hereBox, "Claude token", token, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             addGeminiSetup(hereBox);
             box.addView(hereBox);
         }
@@ -580,6 +639,7 @@ public class MainActivity extends Activity {
     // ---- Full screen, and keys ----------------------------------------------------------------
 
     private void hideBars() {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
@@ -603,6 +663,23 @@ public class MainActivity extends Activity {
             return true;
         }
         return super.onKeyDown(code, e);
+    }
+
+    // Left in the background (the Home button, the tablet put away): after a while the server on this
+    // tablet stops, so it doesn't use the battery; it starts again when the app is opened.
+    private final Runnable idleStop = () -> { if (onTablet()) ServerService.stop(this); };
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (onTablet() && !isChangingConfigurations()) ui.postDelayed(idleStop, 20 * 60 * 1000L);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        ui.removeCallbacks(idleStop);
+        if (onTablet() && !token.isEmpty() && !starting && showingPage && !ServerService.tablet(this).answering()) startHere();
     }
 
     @Override

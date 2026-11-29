@@ -63,14 +63,25 @@ cp -r "$VENDOR/kokoro/sherpa-onnx" "$B/vendor/kokoro/"
 cp -r "$VENDOR/parakeet/tdt-0.6b-v2" "$B/vendor/parakeet/"
 cp -r "$VENDOR/piper/piper" "$B/vendor/piper/"
 cp "$VENDOR/piper/voice.onnx" "$VENDOR/piper/voice.onnx.json" "$B/vendor/piper/"
+# Sparky's voice on the tablet: Kokoro (the computer's voice) is ~6x too slow for this processor, so
+# Piper's LibriTTS-R voice, speaker 810 - of 909 Piper voices, the one whose voice print is closest
+# to Kokoro's af_heart (speaker-embedding cosine 0.66; the usual Amy voice: 0.57).
+VO=$CACHE/voices
+[ -s "$VO/en_US-libritts_r-medium.onnx" ] || { mkdir -p "$VO" && H=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/libritts_r/medium
+  curl -fsSL "$H/en_US-libritts_r-medium.onnx" -o "$VO/en_US-libritts_r-medium.onnx" && curl -fsSL "$H/en_US-libritts_r-medium.onnx.json" -o "$VO/en_US-libritts_r-medium.onnx.json"; }
+cp "$VO/en_US-libritts_r-medium.onnx" "$B/vendor/piper/sparky.onnx"
+# (this Piper reads only one-character phoneme names; newer voice files list a few longer ones it never uses)
+node -e 'const fs=require("fs"),[f,o]=process.argv.slice(1),j=JSON.parse(fs.readFileSync(f));for(const k of Object.keys(j.phoneme_id_map))if([...k].length>1)delete j.phoneme_id_map[k];fs.writeFileSync(o,JSON.stringify(j))' "$VO/en_US-libritts_r-medium.onnx.json" "$B/vendor/piper/sparky.onnx.json"
 # The tablet's own settings (see android/README.md): Claude only, voice by Piper (Kokoro is too
 # slow for the tablet's processor), Parakeet listening, no second "watch" run.
 # Speech kept loaded (server/resident.mjs) needs sherpa-onnx's Node addon.
 SN=$CACHE/sherpa-node
 [ -d "$SN/node_modules/sherpa-onnx-node" ] || { mkdir -p "$SN" && (cd "$SN" && npm init -y >/dev/null && npm i sherpa-onnx-node@2.0.3 --no-audit --no-fund >/dev/null); }
 mkdir -p "$B/node_modules" && cp -r "$SN/node_modules/sherpa-onnx-node" "$SN/node_modules/sherpa-onnx-linux-arm64" "$B/node_modules/"
-cp tablet-config.json "$B/config.json"
-# ...with the kids' and buddy's names from this computer's config.json, if it has them.
+cp tablet-config.json "$B/config.base.json"
+# config.json holds the grown-up's own choices (kept across updates, see OnTablet.java); it starts
+# with the kids' and buddy's names from this computer's config.json, if it has them.
+echo '{}' > "$B/config.json"
 LIVE=${LIVE_CONFIG:-$ROOT/config.json}; [ -f "$LIVE" ] || LIVE=$HOME/Work/kidbuild/config.json
 [ -f "$LIVE" ] && node -e '
   const fs = require("fs"), [live, out] = process.argv.slice(1);

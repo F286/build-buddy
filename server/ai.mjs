@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { config, DATA, ROOT, fastIn, deviceNote } from './config.mjs';
+import { config, DATA, ROOT, fastIn, deviceNote, touchOnly } from './config.mjs';
 import * as usage from './usage.mjs';
 import { findBin, run, installed, leadBrain, isQuitting } from './bins.mjs';
 import * as store from './store.mjs';
@@ -87,7 +87,11 @@ ${libs.join('\n')}
 - Fill the whole window with no scrollbars (100vw x 100vh, overflow hidden) and handle resizing. Keep the player and everything the kid needs to see or tap inside the window at any window size: stop things at the edges, and make toolbars and buttons shrink to fit. Bright colors, big friendly shapes, smooth animation. Make it look delightful.
 - Every action gets a response - a bounce, a burst of particles, a happy sound (soft sine or triangle notes, never a harsh buzz).
 - Pages can't close, exit or lock the app, and can't limit play time. If the kid asks for that, tell them kindly that only a grown-up can set play time. A countdown inside a game is fine, but it never stops them playing.
-- Controls a ${c.kidAge}-year-old can manage: arrow keys, mouse clicks and drags (and touch), and a tap or drag does anything the arrow keys do (tap where the puppy should go, drag the oven dial). Make clickable things big. NEVER use the space bar or the Enter key - those are the talk buttons.
+${touchOnly()
+  // (On the tablet there are no keys or mouse: the rules themselves must not mention them, or the
+  // AI tells the kid to "press the arrow keys" despite the touch note.)
+  ? `- Controls a ${c.kidAge}-year-old can manage with one finger on a touchscreen: tap, hold and drag (tap where the puppy should go, hold to make it run, drag the oven dial). Make tappable things big, and nothing that needs hovering. Arrow keys may also work, but never rely on them or mention them.`
+  : `- Controls a ${c.kidAge}-year-old can manage: arrow keys, mouse clicks and drags (and touch), and a tap or drag does anything the arrow keys do (tap where the puppy should go, drag the oven dial). Make clickable things big. NEVER use the space bar or the Enter key - those are the talk buttons.`}
 - No alert/prompt/confirm, forms, links, popups, new windows, localStorage or cookies.
 - Be forgiving: no reading needed and no harsh "game over" - if something can be lost, restart quickly and kindly.
 - Follow the kid's request as closely as you can, and censor it as little as you can: their idea - silly, gross, loud, messy or weird - is what gets built, the way they said it, not a toned-down or "nicer" version of it. Only the few limits below change anything, and then you build the nearest silly, cartoony version rather than saying no.
@@ -127,7 +131,7 @@ export function talkingRules() {
   return `# Talking to a ${c.kidAge}-year-old
 - Tiny sentences, simple words, warm and excited. Never say code, HTML, JavaScript, CSS, file, browser, bug or error.
 - They can't read yet: never put instructions as text on the page - say them in DONE. Use big emoji and pictures instead of words.
-- Always tell them how to use it: "Press the arrow keys to drive!", "Click the stars to pop them!"
+- Always tell them how to use it: ${touchOnly() ? '"Drag the car to drive!", "Tap the stars to pop them!" (only tapping, holding and dragging - never keys, clicking or the mouse)' : '"Press the arrow keys to drive!", "Click the stars to pop them!"'}
 - Never suggest ideas, additions or next steps, and never offer choices - not even as a question ("Should it go faster?", "A cat or a dog?"). The kid has to come up with what comes next; a suggestion turns their turn into just saying yes or no. An open question like "What's next?" or "What do you want to change?" is fine.
 - If they ask you for ideas, don't give any. Turn it back to them: "What do you love? What would be fun to see?"
 - If you can't tell what they want, say what you heard and ask them to tell you more in their own words. Don't guess options for them.
@@ -553,7 +557,7 @@ export function agyVoice({ history, text, alt, title, wantDone = false }, sayNow
   if (!voiceModel) return Promise.resolve({ say: '', done: '' });
   let said = '';
   const extra = wantDone ? '\nThen on a second line write:\nDONE: <1-2 short sentences said when the change appears: how to play with it. You may end with an open question like "What\'s next?" - never with a suggestion>' : '';
-  const content = `${team.voiceSystem()}${extra}\n\nDo not use any tools, run any commands or touch any files - just answer with ${wantDone ? 'those two lines' : 'the one line'}.\n\n---\n\n${team.voicePrompt({ history, text, alt, title })}`;
+  const content = `${team.voiceSystem()}${deviceNote()}${extra}\n\nDo not use any tools, run any commands or touch any files - just answer with ${wantDone ? 'those two lines' : 'the one line'}.\n\n---\n\n${team.voicePrompt({ history, text, alt, title })}`;
   return askAgy(voiceModel, content, {
     timeoutSec: 60,
     onText: chunk => {
