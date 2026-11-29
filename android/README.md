@@ -18,6 +18,13 @@ It prints a line like this:
   tablets: open on port 4322 - in the tablet app type  192.168.1.20  and the key  xjfnr5db
 ```
 
+**Firewall:** if the computer runs a firewall (this one runs ufw, which blocks incoming
+connections), let the home network reach the tablet port once:
+
+```sh
+sudo ufw allow from 10.0.0.0/24 to any port 4322 proto tcp   # use your home network's range
+```
+
 The key is made once and kept in `data/tablet-key.txt`. Delete that file to make a new key; then
 every tablet needs the new one. Anyone on the Wi-Fi without the key gets nothing. Leave the
 computer awake while the kids play.
@@ -45,14 +52,22 @@ The Kids tablet has a parent profile, which is a normal Fire tablet, and the chi
    `adb install -r android/build/BuildBuddy.apk`
    Without USB, copy the APK to the tablet, open it with the Files app, and allow "unknown
    sources" for Files when the tablet asks.
-4. Open **Build Buddy** in the parent profile once. Type the computer's address and the key,
+4. Open **Build Buddy** in the parent profile. Type the computer's address and the key,
    tap *Start Build Buddy*, and allow the microphone.
-5. In the Amazon Parent Dashboard (or Settings → Profiles & Family Library → the child →
-   Add Content → Apps), **share Build Buddy with each child profile**.
 
-The second tablet works the same way with the same key. Both tablets use the one Build Buddy on
-the computer, so they see the same creation and take turns talking, just as two kids would at
-one computer.
+**Child profiles:** Amazon generally doesn't let apps installed this way into Amazon Kids child
+profiles. Only Appstore apps can be shared there, and the workarounds people describe online
+are unreliable. The dependable setup is to let the kids use Build Buddy in the **parent
+profile**, which is a normal Fire tablet. Lock it down there:
+- Set a lock-screen PIN, so the tablet starts locked.
+- Turn on screen pinning, if your Fire OS version has it. Look for "Screen pinning" or
+  "App pinning" in Settings → Security & Privacy. Then pin Build Buddy so the kids can't
+  leave it. Unpinning needs the PIN.
+- Build Buddy already runs full screen, keeps the screen on, and ignores the Back button.
+
+**Two tablets** use the one Build Buddy on the computer and see the same creation. That's like
+two kids sharing one computer: what one asks for changes what both see. Running a separate
+Build Buddy for each child (each with its own folder and port) isn't set up yet.
 
 ## Using it on the tablet
 
@@ -64,6 +79,19 @@ one computer.
 - **Back** closes whatever is open over the creation, the same as Escape. It never leaves the app.
 - If the computer is asleep, or Build Buddy isn't running, the tablet says *Waking up Build Buddy…*
   and keeps trying.
+
+## Trying it without a tablet
+
+On this computer, an Android VM (Google's Cuttlefish, under KVM) stands in for a tablet. See
+`~/Android-vm/README.md` for how it was set up. With Build Buddy running (`./start.sh --tablets`):
+
+```sh
+android/emulator.sh     # starts the VM if needed, installs the app, connects it and opens it
+```
+
+You can watch and use it at https://localhost:8443 (accept the self-signed certificate). The VM's
+microphone hears nothing, so test talking on a real tablet, or type with Enter in the grown-up
+way.
 
 ## How it works
 

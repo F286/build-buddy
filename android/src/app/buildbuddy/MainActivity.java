@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
     private volatile String key = "";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean showingPage = false;
+    private boolean loadAfterAsking = false;
     private final Runnable retry = () -> { if (showingPage && web != null) web.loadUrl(pageUrl()); };
 
     // The page's own scripts can't tell it runs on a tablet; this adds the few tablet touches.
@@ -236,10 +237,13 @@ public class MainActivity extends Activity {
         }
         setContentView(web);
         hideBars();
+        // The page opens the microphone as it starts, so ask for it first and load the page after.
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            loadAfterAsking = true;
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+        } else {
+            web.loadUrl(pageUrl());
         }
-        web.loadUrl(pageUrl());
     }
 
     // The computer isn't answering (asleep, Build Buddy not started, wrong address): say so
@@ -259,6 +263,10 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        if (loadAfterAsking) {
+            loadAfterAsking = false;
+            if (showingPage && web != null) web.loadUrl(pageUrl());
+        }
         if (pendingMic != null) {
             if (ok) pendingMic.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
             else pendingMic.deny();
