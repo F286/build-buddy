@@ -932,7 +932,7 @@ async function fix(html, problem, signal, tally) {
 // startedAt, doneAt }. Team mode and the agent way (agents.mjs) both build with it.
 
 // runner: who writes each part (the agent way on agy passes agy's); by default a claude helper.
-export function helperCrew({ page, text, alt, look, signal, tally, progress = () => {}, size = PLAN_SIZE, hedgeMs = HEDGE_MS, max = maxHelpers(), maxHedges = Infinity, twinFirst = false, twinCount = twinFirst ? 1 : 0, kit = false, runner = null }) {
+export function helperCrew({ page, text, alt, look, signal, tally, progress = () => {}, size = PLAN_SIZE, hedgeMs = HEDGE_MS, max = maxHelpers(), maxHedges = config().team?.hedge === false ? 0 : Infinity, twinFirst = false, twinCount = twinFirst ? 1 : 0, kit = false, runner = null }) {
   const jobs = [];
   let hedges = 0; // second tries started (each one is more for the computer and the service to do)
   const running = new Map();

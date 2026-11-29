@@ -16,7 +16,7 @@
 // the overwatch), it's handed the page as it is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, fastIn, fastEver, deviceNote } from './config.mjs';
+import { config, fastIn, fastEver, deviceNote, touchOnly } from './config.mjs';
 import * as store from './store.mjs';
 import { buddyIntro, talkingRules, worldRules, buildingRules, pickLook, parseReply, applyLineEdits, field, log, isBusy, WORK_DIR, AgySession, askAgy, agyHelper, agyVoice, keepAgyWarm } from './ai.mjs';
 import { Session } from './solo.mjs';
@@ -893,9 +893,9 @@ export async function build({ page, history, text, alt, fix, title = '', look = 
     size: onAgy() ? AGY_QUICK_SIZE : QUICK_SIZE,
     hedgeMs: onAgy() ? 7500 : 5000,
     runner: runner(),
-    max: onAgy() ? AGY_QUICK_HELPERS : QUICK_HELPERS,
-    maxHedges: 2,
-    twinFirst: !onAgy(),
+    max: Math.min(onAgy() ? AGY_QUICK_HELPERS : QUICK_HELPERS, touchOnly() ? maxHelpers() : Infinity), // (a tablet has the memory for fewer)
+    maxHedges: config().team?.hedge === false ? 0 : 2,
+    twinFirst: !onAgy() && config().team?.hedge !== false,
     kit: true,
   });
   // A plan on the kit: its helpers are told what the kit gives them, along with the shared code.

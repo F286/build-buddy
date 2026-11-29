@@ -8,7 +8,10 @@
   },
   "tts": "piper",
   "team": {
-    "leads": 1
+    "leads": 1,
+    "helpers": 3,
+    "warm": false,
+    "hedge": false
   },
   "watch": {
     "enabled": false

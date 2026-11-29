@@ -769,7 +769,7 @@ function makeCrew(s, about, { quick, onChange = () => {} }) {
       const none = () => (clearTimeout(timer), reject(new Error('not needed')));
       const timer = setTimeout(() => {
         // (Not while the kid plays: a helper may think a fuller part through first.)
-        if (wrote || stopAll.signal.aborted || !quick) return reject(new Error('not needed'));
+        if (wrote || stopAll.signal.aborted || !quick || config().team?.hedge === false) return reject(new Error('not needed'));
         hedged = true;
         log(`agents: the helper for ${job.name} hasn't started writing after ${HEDGE_MS / 1000}s, starting a second one`);
         one(1).then(resolve, reject);
