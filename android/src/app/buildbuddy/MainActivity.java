@@ -627,6 +627,9 @@ public class MainActivity extends Activity {
         e.setInputType(type);
         e.setTextSize(22);
         e.setSingleLine(true);
+        // (setSingleLine swaps the transformation back to plain text: a password field shows dots again.)
+        if ((type & InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_PASSWORD)
+            e.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
         box.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return e;
     }
