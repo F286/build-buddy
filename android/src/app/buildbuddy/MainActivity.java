@@ -10,7 +10,7 @@ package app.buildbuddy;
 // microphone works, and the name the server answers to).
 //
 // Grown-ups: tap the top-left corner 5 times quickly for the app's grown-up panel (as Ctrl+Shift+P
-// on the computer), or the top-right corner 5 times to change which computer it talks to.
+// on the computer), or the top-right corner 10 times to change which computer it talks to.
 
 import android.Manifest;
 import android.app.Activity;
@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
         "['keydown','keyup'].forEach(function(k){document.dispatchEvent(new KeyboardEvent(k,{code:'KeyP',key:'P',ctrlKey:true,shiftKey:true,bubbles:true}))})";
 
     // Grown-up corners: 5 quick taps in a top corner (seen here, before the page or the creation).
-    private final long[][] cornerTaps = new long[2][5];
+    private final long[][] cornerTaps = new long[2][10];
     private final int[] cornerCount = new int[2];
 
     @Override
@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
                 int n = cornerCount[corner];
                 if (n > 0 && now - t[n - 1] > 700) n = 0; // (quick taps only)
                 t[n++] = now;
-                if (n >= 5) {
+                if (n >= (corner == 0 ? 5 : 10)) { // (setup, with the sign-ins: 10 taps, out of a kid's reach)
                     n = 0;
                     if (corner == 0) { if (web != null) web.evaluateJavascript(GROWN_UP_PANEL_JS, null); }
                     else showSettings(null);

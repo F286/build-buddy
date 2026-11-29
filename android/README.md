@@ -80,7 +80,7 @@ Build Buddy for each child (each with its own folder and port) isn't set up yet.
   computer. The kids tap and drag creations, as they would with a mouse.
 - **Grown-up panel** (Ctrl+Shift+P on the computer): tap the **top-left corner 5 times quickly**.
   On a tablet, *Quit* closes the tablet app and leaves Build Buddy running on the computer.
-- **Change computer or key:** tap the **top-right corner 5 times quickly**.
+- **Change computer or key:** tap the **top-right corner 10 times quickly**.
 - **Back** closes whatever is open over the creation, the same as Escape. It never leaves the app.
 - If the computer is asleep, or Build Buddy isn't running, the tablet says *Waking up Build Buddy…*
   and keeps trying.
