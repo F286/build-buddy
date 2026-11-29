@@ -1,5 +1,10 @@
 # Build Buddy on Android tablets
 
+**Two ways to run it** (picked in the app's grown-up setup):
+- **On this tablet** (new): the whole Build Buddy runs on the tablet - only the internet and a
+  Claude subscription are needed, no computer. See *Running on the tablet by itself* below.
+- **With the home computer**: the computer does the work over the Wi-Fi (the rest of this file).
+
 The tablet app is the same Build Buddy, full screen on the tablet. Your computer still does the
 thinking, listening and talking: the AI subscriptions, speech recognition and the voice stay
 on the computer, and the tablet works like a touch screen connected to it over the home Wi-Fi.
@@ -101,3 +106,35 @@ itself. A small relay in the app carries each connection to the computer's table
 port plus 1. The relay sends the key first. The door (`server/tablets.mjs`) checks the key and
 hands the connection to Build Buddy's own web server, as if it came from the computer. For that
 reason, everything on the tablet works exactly as it does on the computer.
+
+## Running on the tablet by itself
+
+The app carries a small Linux (proot, from Termux), Node, this Build Buddy, Parakeet (listening)
+and Piper (Sparky's voice), packed by `android/runtime.sh` into the app (~720 MB APK). On first
+start it unpacks (about a minute) and downloads Anthropic's own Claude Code (npm
+`@anthropic-ai/claude-code-linux-arm64`, checked against npm's checksum).
+
+1. Build: `android/runtime.sh && android/build.sh`, then `adb install -r android/build/BuildBuddy.apk`.
+2. On any computer with Claude Code: `claude setup-token`. In the app's setup pick *On this tablet*
+   and paste the token (it lasts a year).
+3. Optional, Gemini: tap *Sign in to Google for Gemini*. The app downloads Google's agy (checked
+   against Google's checksum) and opens Google's sign-in in the browser: sign in, copy the code
+   Google shows, come back - the app picks the code up. agy waits only about a minute, so sign in
+   to Google in the browser beforehand. Then pick the brains in the grown-up panel.
+
+What it's like on a Fire HD 8 (2024) (6 slow cores, 3 GB): hearing a kid ~2 s, each sentence of
+Sparky's ~1 s, something new ~50-60 s, a change ~10-15 s (Claude, team way). Kokoro, the
+computer's voice, is ~6x too slow here, so the tablet speaks with Piper's LibriTTS-R speaker 810:
+of 909 Piper voices, the closest voice print to Kokoro's af_heart.
+
+Where things are (`/data/data/app.buildbuddy/files`):
+- `rt/` the runtime from the app (replaced whole on an update; unpacked beside, then swapped);
+- `keep/` what survives updates: `data/` (the creations), `claude/`, `agy/`, `home/` (sign-ins),
+  `config.json` (grown-up panel settings; the tablet's own defaults are `config.base.json`, from
+  `android/tablet-config.json`);
+- `server.log`.
+
+The server runs in a foreground service, restarts by itself if it stops, keeps the Claude sign-in
+across restarts, and stops 20 minutes after the app is left. Only the app's own web view can use
+it (a per-install secret cookie). The app is built debuggable, so `adb shell run-as app.buildbuddy`
+can read the log and data over USB.
