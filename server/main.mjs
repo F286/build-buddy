@@ -17,6 +17,7 @@ import * as watch from './watch.mjs';
 import * as team from './team.mjs';
 import * as solo from './solo.mjs';
 import * as agents from './agents.mjs';
+import * as tablets from './tablets.mjs';
 import { findBin, leadBrain, installed, stopRuns } from './bins.mjs';
 
 const PUBLIC = path.join(ROOT, 'public');
@@ -334,7 +335,8 @@ const routes = {
     return publicConfig();
   },
 
-  'POST /api/quit': () => {
+  'POST /api/quit': req => {
+    if (req.socket.tablet) return { ok: true }; // (a tablet's Quit closes the tablet app, not this one)
     setTimeout(shutdown, 100);
     return { ok: true };
   },
@@ -543,6 +545,7 @@ server.listen(port, '127.0.0.1', () => {
   console.log(`  building: ${building}`);
   console.log(`  brains: ${brainsAsSet().map(b => (installed(b) ? b : `${b} (not installed)`)).join(' → ')}   ears: ${config().stt}${s.stt === false ? ' (NOT installed - run ./setup.sh)' : ''}   voice: ${config().tts}${s.tts === false ? ' (NOT installed - run ./setup.sh)' : ''}`);
   console.log('  grown-ups: press Ctrl+Shift+P in the app for settings and Quit.');
+  if (args.has('--tablets') || config().tablets) tablets.openDoor(server, config().tabletPort || port + 1);
   unmuteMicrophone();
   if (!args.has('--no-browser')) launchBrowser(!args.has('--window'));
 });

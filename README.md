@@ -186,6 +186,10 @@ cd build-buddy
 ./start.sh --team           # Claude first: team mode's usual way
 ```
 
+**Android tablets** (like the Fire HD 8 Kids): `./start.sh --tablets` lets tablets on your Wi-Fi
+use it with a key, through the tablet app in [android/](android/README.md). The computer still
+does the thinking, listening and talking.
+
 **Grown-up controls:** press **Ctrl+Shift+P** for settings (time limit, AI brain, how Claude builds, voice, names), the
 current creation's frame rate, and the **Quit** button. Press **Enter** to type a request instead of
 talking.

@@ -172,8 +172,13 @@ function sentences(text) {
   return out.map(t => t.trim()).filter(Boolean);
 }
 
+// On a touch screen with no mouse or keyboard (a tablet) the microphone button is how to talk.
+const TOUCH_ONLY = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+const forTouch = t => (TOUCH_ONLY ? t.replace(/\bthe space bar\b/g, 'the microphone button') : t);
+
 function say(text, { caption = text, card = false } = {}) {
-  text = (text || '').trim();
+  text = forTouch((text || '').trim());
+  caption = forTouch(caption);
   if (!text) return;
   for (const part of sentences(text)) {
     voice.queue.push({ text: part, caption, card });
