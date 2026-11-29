@@ -173,7 +173,8 @@ function sentences(text) {
 }
 
 // On a touch screen with no mouse or keyboard (a tablet) the microphone button is how to talk.
-const TOUCH_ONLY = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+// (Not any-pointer: Fire tablets also report a fine pointer - stylus support - with no stylus there.)
+const TOUCH_ONLY = matchMedia('(pointer: coarse)').matches && matchMedia('(hover: none)').matches;
 const forTouch = t => (TOUCH_ONLY ? t.replace(/\bthe space bar\b/g, 'the microphone button') : t);
 
 // What the screen says about keys, said for a touch screen instead (the tablet has no keyboard:
