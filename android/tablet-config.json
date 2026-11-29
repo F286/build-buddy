@@ -1,0 +1,21 @@
+{
+  "backends": [
+    "claude"
+  ],
+  "stt": "parakeet",
+  "parakeet": {
+    "threads": 4
+  },
+  "tts": "piper",
+  "team": {
+    "leads": 1
+  },
+  "watch": {
+    "enabled": false
+  },
+  "unmuteMic": false,
+  "keepOpen": true,
+  "speech": {
+    "resident": true
+  }
+}

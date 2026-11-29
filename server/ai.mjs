@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { config, DATA, ROOT, fastIn } from './config.mjs';
+import { config, DATA, ROOT, fastIn, deviceNote } from './config.mjs';
 import * as usage from './usage.mjs';
 import { findBin, run, installed, leadBrain, isQuitting } from './bins.mjs';
 import * as store from './store.mjs';
@@ -211,7 +211,7 @@ const backends = {
     const args = [
       '-p', '--safe-mode', '--tools', tools, '--strict-mcp-config', '--no-session-persistence',
       '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-      '--system-prompt', system,
+      '--system-prompt', system + deviceNote(),
     ];
     if (tools) args.push('--permission-prompts', 'none'); // read-only tools only, never ask
     if (model || c.model) args.push('--model', model || c.model);
@@ -298,7 +298,7 @@ const backends = {
   // permissions and a sandboxed terminal, and is asked only for text. Its reply streams in. (One
   // started while the kid talks is used if there is one - see warmAgy.)
   async agy({ system, prompt, onText = () => {}, model, timeoutSec }) {
-    const content = `${system}\n\nDo not use any tools, run any commands or touch any files - just answer in the reply format above.\n\n---\n\n${prompt}`;
+    const content = `${system}${deviceNote()}\n\nDo not use any tools, run any commands or touch any files - just answer in the reply format above.\n\n---\n\n${prompt}`;
     return askAgy(model || config().agy.model, content, { onText, timeoutSec: timeoutSec || config().timeoutSec });
   },
 
@@ -573,7 +573,7 @@ export function agyVoice({ history, text, alt, title, wantDone = false }, sayNow
 // it started writing.
 export function agyHelper({ system, prompt, onText, signal, timeoutSec = 150, stallSec }) {
   const c = config().agy;
-  const content = `${system}\n\nDo not use any tools, run any commands or touch any files - just answer with your code.\n\n---\n\n${prompt}`;
+  const content = `${system}${deviceNote()}\n\nDo not use any tools, run any commands or touch any files - just answer with your code.\n\n---\n\n${prompt}`;
   return askAgy(c.helperModel || c.model || '', content, { onText, signal, timeoutSec, stallSec }).then(text => ({ text }));
 }
 
@@ -701,7 +701,7 @@ export class AgySession {
     t.quietSince = Date.now();
     t.timer = setTimeout(() => this.fail(t, `took longer than ${t.timeoutSec}s`), t.timeoutSec * 1000);
     t.stall = setInterval(() => t.text && Date.now() - t.quietSince > t.stallSec * 1000 && this.fail(t, 'stalled'), 2000);
-    const content = first ? `${this.system}\n\nWhile the kid waits, answer in text only (no tools, no commands, no files).\n\n---\n\n${t.prompt}` : t.prompt;
+    const content = first ? `${this.system}${deviceNote()}\n\nWhile the kid waits, answer in text only (no tools, no commands, no files).\n\n---\n\n${t.prompt}` : t.prompt;
     this.proc.child.stdin.write(`${JSON.stringify({ event: 'user', message: { role: 'user', content } })}\n`);
   }
 

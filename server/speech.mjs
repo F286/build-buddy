@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config, DATA, ROOT, resolvePath } from './config.mjs';
 import { findBin, run } from './bins.mjs';
+import * as resident from './resident.mjs';
 
 const TMP = path.join(DATA, 'tmp');
 const TTS_CACHE = path.join(DATA, 'tts-cache');
@@ -102,11 +103,29 @@ const tidy = text => {
   return PHANTOMS.has(words(t)) ? '' : t;
 };
 
+const keepLoaded = () => Boolean(config().speech?.resident) && resident.available();
+
+// Speech engines kept loaded (see resident.mjs): started with the server, so the first word
+// heard and said aren't slow.
+export function warmUp() {
+  if (!keepLoaded()) return;
+  const c = config();
+  const p = ['parakeet', 'both'].includes(c.stt) ? parakeet() : null;
+  if (p?.ok) resident.warm(p).catch(err => console.error(`listening couldn't load: ${err.message}`));
+  if (c.tts === 'piper') {
+    const bin = findBin('piper', c.piper.bin, PIPER_DIRS);
+    if (bin) resident.warmMouth(piperOpts(bin));
+  }
+}
+
+const piperOpts = bin => ({ bin, voice: resolvePath(config().piper.voice), lengthScale: config().piper.lengthScale, speaker: config().piper.speaker ?? null });
+
 async function transcribeParakeet(wav, p) {
-  const file = path.join(TMP, `rec-${Date.now()}.wav`);
+  const file = path.join(TMP, `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.wav`);
   fs.writeFileSync(file, wav);
   const m = f => path.join(p.model, f);
   try {
+    if (keepLoaded()) return tidy(await resident.hear(file, p));
     const out = await run(p.bin, [
       `--encoder=${m('encoder.int8.onnx')}`, `--decoder=${m('decoder.int8.onnx')}`, `--joiner=${m('joiner.int8.onnx')}`,
       `--tokens=${m('tokens.txt')}`, '--model-type=nemo_transducer', '--decoding-method=modified_beam_search',
@@ -167,7 +186,7 @@ async function synthesize(text) {
   if (!clean) return null;
   let k = c.tts === 'kokoro' ? kokoro() : null;
   if (k && !k.ok) k = null; // not installed: fall back to Piper rather than go quiet
-  const engine = k ? `kokoro|${k.sid}|${k.speed}` : `piper|${resolvePath(c.piper.voice)}|${c.piper.lengthScale}`;
+  const engine = k ? `kokoro|${k.sid}|${k.speed}` : `piper|${resolvePath(c.piper.voice)}|${c.piper.lengthScale}|${c.piper.speaker ?? ''}`;
   const key = crypto.createHash('sha1').update(`${engine}|${clean}`).digest('hex');
   const file = path.join(TTS_CACHE, `${key}.wav`);
   if (fs.existsSync(file)) return fs.readFileSync(file);
@@ -184,7 +203,8 @@ async function synthesize(text) {
   } else {
     const bin = findBin('piper', c.piper.bin, PIPER_DIRS);
     if (!bin) throw new Error('piper not found - run ./setup.sh');
-    await run(bin, ['-m', resolvePath(c.piper.voice), '-f', tmp, '--length_scale', String(c.piper.lengthScale), '--sentence_silence', '0.25'], {
+    if (keepLoaded()) await resident.say(clean, tmp, piperOpts(bin));
+    else await run(bin, ['-m', resolvePath(c.piper.voice), '-f', tmp, '--length_scale', String(c.piper.lengthScale), '--sentence_silence', '0.25', ...(c.piper.speaker != null ? ['--speaker', String(c.piper.speaker)] : [])], {
       input: clean,
       timeoutSec: 30,
     });

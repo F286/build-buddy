@@ -13,13 +13,19 @@ BT=${BUILD_TOOLS:-$SDK/android-14}       # d8.jar and apksigner.jar live in lib/
 AAPT2=${AAPT2:-$(command -v aapt2 || echo "$SDK/tools/build-tools/aapt2")}
 ZIPALIGN=${ZIPALIGN:-$(command -v zipalign || echo "$SDK/tools/build-tools/zipalign")}
 J="$JAVA_HOME/bin"
-rm -rf build && mkdir -p build/res/mipmap-mdpi build/res/mipmap-hdpi build/res/mipmap-xhdpi build/res/mipmap-xxhdpi build/classes build/dex
+rm -rf build && mkdir -p build-runtime && mkdir -p build/res/mipmap-mdpi build/res/mipmap-hdpi build/res/mipmap-xhdpi build/res/mipmap-xxhdpi build/classes build/dex
 # The app icon, from the same robot as the computer's.
 for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144; do
   rsvg-convert -w "${d#*:}" -h "${d#*:}" ../public/icon.svg -o "build/res/mipmap-${d%%:*}/icon.png"
 done
 "$AAPT2" compile --dir build/res -o build/res.zip
-"$AAPT2" link -I "$JAR" --manifest AndroidManifest.xml -o build/base.apk build/res.zip --auto-add-overlay
+# The on-tablet runtime (runtime.sh), when it's been packed: then the app can run Build Buddy by itself.
+mkdir -p build/assets
+if [ -f build-runtime/runtime.tar.gz ] && [ "${NO_RUNTIME:-}" != 1 ]; then
+  ln -f build-runtime/runtime.tar.gz build/assets/runtime.tar.gz
+  sha256sum build-runtime/runtime.tar.gz | cut -c1-16 > build/assets/runtime.version
+fi
+"$AAPT2" link -I "$JAR" --manifest AndroidManifest.xml -o build/base.apk build/res.zip --auto-add-overlay -A build/assets -0 gz -0 version
 "$J/javac" --release 8 -classpath "$JAR" -d build/classes -Xlint:-options $(find src -name '*.java')
 "$J/java" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$JAR" --output build/dex $(find build/classes -name '*.class')
 cp build/base.apk build/unsigned.apk

@@ -158,7 +158,10 @@ export const DEFAULTS = {
   //             | browser (OS voices via speechSynthesis) | off
   tts: 'kokoro',
   kokoro: { bin: '', model: 'vendor/kokoro/model', voice: 'af_heart', speed: 1.0, threads: Math.max(2, Math.min(6, os.cpus().length - 2)) },
-  piper: { bin: '', voice: 'vendor/piper/voice.onnx', lengthScale: 1.1 },
+  piper: { bin: '', voice: 'vendor/piper/voice.onnx', lengthScale: 1.1, speaker: null },
+  // resident: keep the speech engines loaded between uses (server/resident.mjs) - much quicker on
+  // a slow processor (the tablet), at the cost of ~1 GB of memory held. Off on a computer.
+  speech: { resident: false },
 
   // The overwatch: a careful model that checks on a creation once the kid has played with it for
   // firstAfterSec, then every everySec while they keep playing the same version. It fixes it if
@@ -317,4 +320,12 @@ export function saveConfig(patch) {
 
 export function resolvePath(p) {
   return path.isAbsolute(p) ? p : path.join(ROOT, p);
+}
+
+// On the tablet (or with "touchOnly": true) the kid has only a touchscreen: every AI is told so,
+// so that what it says and builds never needs keys.
+export function deviceNote() {
+  const c = config();
+  if (!(c.touchOnly ?? process.env.KIDBUILD_ON_TABLET === '1')) return '';
+  return `\n\nThis kid uses a touchscreen tablet: there is no keyboard and no mouse. Whatever you build must be played entirely by tapping, holding and dragging with a finger (big targets, nothing that needs hovering), and when you tell the kid how to play, talk only about tapping, holding and dragging - never about keys, arrow keys, clicking or the mouse. (The arrow keys can still work, but never mention them.)`;
 }

@@ -530,6 +530,7 @@ process.on('unhandledRejection', err => console.error('unexpected rejection:', e
 
 server.listen(port, '127.0.0.1', () => {
   const s = speech.status();
+  speech.warmUp();
   console.log(`Build Buddy is running at http://127.0.0.1:${port}`);
   const building = solo.enabled()
     ? 'solo (one Claude that remembers the creation)'

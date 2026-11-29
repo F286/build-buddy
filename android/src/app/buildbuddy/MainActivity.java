@@ -1,11 +1,13 @@
 package app.buildbuddy;
 
-// Build Buddy for Android tablets: the same app, in a full-screen web view, with the computer
-// at home doing the thinking, listening and talking (see server/tablets.mjs).
-//
-// The page is opened at http://127.0.0.1:4321 on the tablet (a secure page, so the microphone
-// works, and the name the server answers to); a little relay in this app carries each of its
-// connections across the Wi-Fi to the computer's tablet door, with the key first.
+// Build Buddy for Android tablets: the same app, in a full-screen web view. Two ways to run it:
+//  - on this tablet (OnTablet): the whole Build Buddy runs on the tablet itself and only needs the
+//    internet and a Claude subscription (a token from `claude setup-token`);
+//  - with the home computer: the computer does the thinking, listening and talking (see
+//    server/tablets.mjs), and a little relay in this app carries the page's connections across
+//    the Wi-Fi to the computer's tablet door, with the key first.
+// Either way the page is opened at http://127.0.0.1:4321 on the tablet (a secure page, so the
+// microphone works, and the name the server answers to).
 //
 // Grown-ups: tap the top-left corner 5 times quickly for the app's grown-up panel (as Ctrl+Shift+P
 // on the computer), or the top-right corner 5 times to change which computer it talks to.
@@ -58,6 +60,10 @@ public class MainActivity extends Activity {
     private volatile String host = "";
     private volatile int doorPort = 4322;
     private volatile String key = "";
+    private String mode = "";      // "tablet" (Build Buddy runs here) or "computer"
+    private String token = "";     // Claude sign-in for "tablet"
+    private boolean starting = false;
+    private long waitingSince = 0;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean showingPage = false;
     private boolean loadAfterAsking = false;
@@ -89,7 +95,7 @@ public class MainActivity extends Activity {
                 if (n >= 5) {
                     n = 0;
                     if (corner == 0) { if (web != null) web.evaluateJavascript(GROWN_UP_PANEL_JS, null); }
-                    else showSettings("Change which computer Build Buddy talks to.");
+                    else showSettings(null);
                 }
                 cornerCount[corner] = n;
             } else {
@@ -109,15 +115,112 @@ public class MainActivity extends Activity {
             getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
         loadPrefs();
-        startRelay();
-        if (host.isEmpty() || key.isEmpty()) showSettings(null);
-        else showPage();
+        if (onTablet()) {
+            if (token.isEmpty()) {
+                // Unpack (and download Claude Code) while the grown-up finds the token.
+                OnTablet t = ServerService.tablet(this);
+                new Thread(() -> { try { t.install(w -> {}); } catch (Exception e) { t.appendLog("early install: " + e); } }, "early-install").start();
+                showSettings(null);
+            }
+            else startHere();
+        } else {
+            startRelay();
+            if (host.isEmpty() || key.isEmpty()) showSettings(null);
+            else showPage();
+        }
+    }
+
+    private boolean onTablet() { return "tablet".equals(mode); }
+
+    private boolean canRunHere() { return OnTablet.supported() && ServerService.tablet(this).hasRuntime(); }
+
+    // ---- Build Buddy on this tablet ------------------------------------------------------------
+
+    private TextView statusText;
+
+    private void startHere() {
+        if (starting) return;
+        starting = true;
+        showingPage = false;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackgroundColor(Color.parseColor("#bfe3ff"));
+        TextView face = new TextView(this);
+        face.setText("\uD83E\uDD16");
+        face.setTextSize(90);
+        face.setGravity(Gravity.CENTER);
+        box.addView(face);
+        statusText = new TextView(this);
+        statusText.setTextSize(26);
+        statusText.setTextColor(Color.parseColor("#333344"));
+        statusText.setGravity(Gravity.CENTER);
+        statusText.setPadding(40, 20, 40, 20);
+        statusText.setText("Waking up Build Buddy…");
+        box.addView(statusText);
+        setContentView(box);
+        hideBars();
+        OnTablet t = ServerService.tablet(this);
+        new Thread(() -> {
+            try {
+                t.install(what -> ui.post(() -> { if (statusText != null) statusText.setText(what); }));
+            } catch (Exception e) {
+                t.appendLog("install failed: " + e);
+                ui.post(() -> {
+                    starting = false;
+                    showProblem("Build Buddy couldn't get ready: " + e.getMessage() + "\n\nCheck the Wi-Fi, then tap Try again.");
+                });
+                return;
+            }
+            ui.post(() -> {
+                if (statusText != null) statusText.setText("Waking up Build Buddy…");
+                ServerService.start(this, token);
+            });
+            long began = System.currentTimeMillis();
+            while (!t.answering()) {
+                if (System.currentTimeMillis() - began > 120_000) {
+                    String tail = t.logTail(1500);
+                    ui.post(() -> { starting = false; showProblem("Build Buddy didn't start.\n\n" + tail); });
+                    return;
+                }
+                try { Thread.sleep(400); } catch (InterruptedException e) { return; }
+            }
+            ui.post(() -> { starting = false; showPage(); });
+        }, "start-here").start();
+    }
+
+    private void showProblem(String text) {
+        showingPage = false;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(60, 40, 60, 40);
+        box.setBackgroundColor(Color.parseColor("#eef4ff"));
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(18);
+        t.setTextColor(Color.parseColor("#333344"));
+        box.addView(t);
+        Button again = new Button(this);
+        again.setText("Try again");
+        again.setTextSize(22);
+        again.setOnClickListener(v -> startHere());
+        box.addView(again);
+        Button setup = new Button(this);
+        setup.setText("Grown-up setup");
+        setup.setOnClickListener(v -> showSettings(null));
+        box.addView(setup);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(box);
+        setContentView(sv);
     }
 
     private void loadPrefs() {
         host = prefs.getString("host", "");
         doorPort = prefs.getInt("port", 4322);
         key = prefs.getString("key", "");
+        token = prefs.getString("token", "");
+        mode = prefs.getString("mode", "");
+        if (mode.isEmpty()) mode = canRunHere() && host.isEmpty() ? "tablet" : "computer";
     }
 
     private String pageUrl() { return "http://127.0.0.1:" + LOCAL_PORT + "/"; }
@@ -125,6 +228,7 @@ public class MainActivity extends Activity {
     // ---- The relay: 127.0.0.1:4321 on the tablet -> the computer's tablet door ----------------
 
     private void startRelay() {
+        if (relay != null) return;
         Thread t = new Thread(() -> {
             try {
                 relay = new ServerSocket();
@@ -200,6 +304,7 @@ public class MainActivity extends Activity {
             web.setWebViewClient(new WebViewClient() {
                 @Override
                 public void onPageFinished(WebView view, String url) {
+                    if (url.startsWith(pageUrl())) waitingSince = 0;
                     view.evaluateJavascript(TABLET_JS, null);
                 }
 
@@ -249,11 +354,16 @@ public class MainActivity extends Activity {
     // The computer isn't answering (asleep, Build Buddy not started, wrong address): say so
     // gently and keep trying.
     private void waiting() {
+        if (onTablet()) {
+            // The server on this tablet is starting again (it's kept running by ServerService).
+            if (waitingSince == 0) waitingSince = System.currentTimeMillis();
+            if (System.currentTimeMillis() - waitingSince > 90_000) { waitingSince = 0; startHere(); return; }
+        }
         String html = "<html><body style='margin:0;height:100vh;display:flex;align-items:center;justify-content:center;" +
             "background:linear-gradient(135deg,#bfe3ff,#e2ccff);font-family:sans-serif;color:#334;text-align:center'>" +
             "<div><div style='font-size:96px'>&#129302;&#128164;</div><h1 style='font-size:40px'>Waking up Build Buddy&hellip;</h1>" +
-            "<p style='font-size:20px;opacity:.7'>Grown-ups: start Build Buddy on the computer with <b>./start.sh --tablets</b>.<br>" +
-            "Tap the top-right corner 5 times to check the computer's address and key.</p></div></body></html>";
+            (onTablet() ? "" : "<p style='font-size:20px;opacity:.7'>Grown-ups: start Build Buddy on the computer with <b>./start.sh --tablets</b>.<br>" +
+            "Tap the top-right corner 5 times to check the computer's address and key.</p>") + "</div></body></html>";
         web.loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null);
         web.evaluateJavascript(TABLET_JS, null);
         ui.removeCallbacks(retry);
@@ -275,8 +385,13 @@ public class MainActivity extends Activity {
     }
 
     class Bridge {
-        @JavascriptInterface public void close() { ui.post(MainActivity.this::finish); }
-        @JavascriptInterface public void settings() { ui.post(() -> showSettings("Change which computer Build Buddy talks to.")); }
+        @JavascriptInterface public void close() {
+            ui.post(() -> {
+                if (onTablet()) ServerService.stop(MainActivity.this); // (Quit: nothing keeps running)
+                finish();
+            });
+        }
+        @JavascriptInterface public void settings() { ui.post(() -> showSettings(null)); }
     }
 
     // ---- Grown-up setup ------------------------------------------------------------------------
@@ -290,35 +405,75 @@ public class MainActivity extends Activity {
         box.setPadding(60, 40, 60, 40);
         box.setBackgroundColor(Color.parseColor("#eef4ff"));
         TextView title = new TextView(this);
-        title.setText("🤖 Build Buddy - grown-up setup");
+        title.setText("\uD83E\uDD16 Build Buddy - grown-up setup");
         title.setTextSize(28);
         title.setTextColor(Color.parseColor("#222233"));
         box.addView(title);
-        TextView help = new TextView(this);
-        help.setText((note != null ? note + "\n\n" : "") +
-            "On the computer, start Build Buddy with  ./start.sh --tablets\n" +
-            "It prints this computer's address and a key. Type them here.");
-        help.setTextSize(17);
-        help.setTextColor(Color.parseColor("#444455"));
-        help.setPadding(0, 20, 0, 20);
-        box.addView(help);
-        EditText h = field(box, "Computer's address (like 192.168.1.20)", host.isEmpty() && isEmulator() ? DEFAULT_HOST_EMULATOR : host, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        EditText p = field(box, "Tablet port", String.valueOf(doorPort), InputType.TYPE_CLASS_NUMBER);
-        EditText k = field(box, "Key", key, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        if (note != null) box.addView(text(note, 17));
+        final boolean here = canRunHere();
+        final String[] chosen = {here ? mode : "computer"};
+        LinearLayout hereBox = new LinearLayout(this), compBox = new LinearLayout(this);
+        hereBox.setOrientation(LinearLayout.VERTICAL);
+        compBox.setOrientation(LinearLayout.VERTICAL);
+        EditText tok = null;
+        if (here) {
+            android.widget.RadioGroup g = new android.widget.RadioGroup(this);
+            android.widget.RadioButton r1 = new android.widget.RadioButton(this), r2 = new android.widget.RadioButton(this);
+            r1.setText("On this tablet - needs only the internet and a Claude subscription");
+            r2.setText("With the home computer - it does the work over the Wi-Fi");
+            r1.setTextSize(19); r2.setTextSize(19);
+            r1.setTextColor(Color.parseColor("#222233")); r2.setTextColor(Color.parseColor("#222233"));
+            r1.setId(View.generateViewId()); r2.setId(View.generateViewId());
+            g.addView(r1); g.addView(r2);
+            g.check("tablet".equals(chosen[0]) ? r1.getId() : r2.getId());
+            box.addView(g);
+            g.setOnCheckedChangeListener((gr, id) -> {
+                chosen[0] = id == r1.getId() ? "tablet" : "computer";
+                hereBox.setVisibility("tablet".equals(chosen[0]) ? View.VISIBLE : View.GONE);
+                compBox.setVisibility("tablet".equals(chosen[0]) ? View.GONE : View.VISIBLE);
+            });
+            hereBox.addView(text("Sign-in for Claude: on any computer with Claude Code, run  claude setup-token  and paste the token it shows (it starts with sk-ant-).", 16));
+            tok = field(hereBox, "Claude token", token, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+            addGeminiSetup(hereBox);
+            box.addView(hereBox);
+        }
+        compBox.addView(text("On the computer, start Build Buddy with  ./start.sh --tablets\nIt prints the computer's address and a key. Type them here.", 16));
+        EditText h = field(compBox, "Computer's address (like 192.168.1.20)", host.isEmpty() && isEmulator() ? DEFAULT_HOST_EMULATOR : host, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        EditText p = field(compBox, "Tablet port", String.valueOf(doorPort), InputType.TYPE_CLASS_NUMBER);
+        EditText k = field(compBox, "Key", key, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        box.addView(compBox);
+        hereBox.setVisibility("tablet".equals(chosen[0]) ? View.VISIBLE : View.GONE);
+        compBox.setVisibility("tablet".equals(chosen[0]) ? View.GONE : View.VISIBLE);
         Button go = new Button(this);
         go.setText("Start Build Buddy");
         go.setTextSize(22);
+        final EditText tokF = tok;
         go.setOnClickListener(v -> {
             int port;
             try { port = Integer.parseInt(p.getText().toString().trim()); } catch (Exception e) { port = 4322; }
+            String newToken = tokF == null ? token : tokF.getText().toString().replaceAll("\\s+", "");
+            boolean wasTablet = onTablet();
             prefs.edit()
+                .putString("mode", chosen[0])
+                .putString("token", newToken)
                 .putString("host", h.getText().toString().trim())
                 .putInt("port", port)
                 .putString("key", k.getText().toString().trim().toLowerCase())
                 .apply();
+            boolean tokenChanged = !newToken.equals(token);
             loadPrefs();
             if (web != null) web.clearCache(false);
-            showPage();
+            if (onTablet()) {
+                if (token.isEmpty()) { showSettings("Paste the Claude token first."); return; }
+                try { if (relay != null) relay.close(); } catch (Exception ignored) {}
+                relay = null; // (the server on this tablet answers on that port now)
+                if (tokenChanged || !wasTablet) ServerService.stop(this); // (started again with the new sign-in)
+                startHere();
+            } else {
+                if (wasTablet) ServerService.stop(this);
+                startRelay();
+                showPage();
+            }
         });
         box.addView(go, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
@@ -326,6 +481,80 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(Color.parseColor("#eef4ff"));
         sv.addView(box);
         setContentView(sv);
+    }
+
+    // Gemini (optional): Google's agy, signed in with a Google account, as another brain to pick
+    // in the grown-up panel. Google shows a code after sign-in; it's pasted here (or picked up from
+    // the clipboard when coming back to the app).
+    private TextView geminiStatus;
+    private EditText geminiCode;
+    private boolean geminiWaiting = false;
+
+    private void addGeminiSetup(LinearLayout box) {
+        OnTablet t = ServerService.tablet(this);
+        box.addView(text("Gemini (optional): sign in with a Google account to also use Gemini models. Pick the brains in the grown-up panel.", 16));
+        geminiStatus = text(t.geminiSignedIn() ? "Gemini: signed in \u2714" : "Gemini: not signed in", 17);
+        box.addView(geminiStatus);
+        Button signIn = new Button(this);
+        signIn.setText(t.geminiSignedIn() ? "Sign in to Google again" : "Sign in to Google for Gemini");
+        box.addView(signIn);
+        geminiCode = field(box, "Code from Google (after signing in)", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        Button finish = new Button(this);
+        finish.setText("Finish Google sign-in");
+        box.addView(finish);
+        signIn.setOnClickListener(v -> {
+            geminiStatus.setText("Getting Gemini ready (the first time it downloads, a few minutes)…");
+            t.startGeminiSignIn(new OnTablet.SignIn() {
+                @Override public void url(String url) {
+                    ui.post(() -> {
+                        geminiWaiting = true;
+                        geminiStatus.setText("Sign in on the page that opened, copy the code Google shows, then come back here. (You have about a minute.)");
+                        try {
+                            startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                        } catch (Exception e) {
+                            geminiStatus.setText("Couldn't open a browser: " + e.getMessage());
+                        }
+                    });
+                }
+                @Override public void done(boolean ok, String message) {
+                    ui.post(() -> {
+                        geminiWaiting = false;
+                        if (geminiStatus != null) geminiStatus.setText(ok ? "Gemini: signed in \u2714" : message);
+                        if (ok && onTablet() && !token.isEmpty()) ServerService.restart(MainActivity.this);
+                    });
+                }
+            });
+        });
+        finish.setOnClickListener(v -> {
+            String c = geminiCode.getText().toString().trim();
+            if (c.isEmpty()) return;
+            geminiStatus.setText(t.sendGeminiCode(c) ? "Checking the code…" : "Tap \u201cSign in to Google\u201d first.");
+        });
+    }
+
+    // Coming back from the browser with Google's code copied: use it straight away.
+    private void pickUpGeminiCode() {
+        if (!geminiWaiting || geminiCode == null) return;
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip().getItemCount() == 0) return;
+            CharSequence c = cm.getPrimaryClip().getItemAt(0).getText();
+            if (c == null) return;
+            String code = c.toString().trim();
+            if (code.matches("4/[0-9A-Za-z_\\-]{20,}")) {
+                geminiCode.setText(code);
+                if (ServerService.tablet(this).sendGeminiCode(code)) geminiStatus.setText("Checking the code…");
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private TextView text(String s, int size) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(Color.parseColor("#444455"));
+        t.setPadding(0, 16, 0, 16);
+        return t;
     }
 
     private EditText field(LinearLayout box, String label, String value, int type) {
@@ -368,8 +597,8 @@ public class MainActivity extends Activity {
         if (code == KeyEvent.KEYCODE_BACK) {
             if (showingPage && web != null) {
                 web.evaluateJavascript("['keydown','keyup'].forEach(function(k){document.dispatchEvent(new KeyboardEvent(k,{code:'Escape',key:'Escape',bubbles:true}))})", null);
-            } else if (!host.isEmpty() && !key.isEmpty()) {
-                showPage();
+            } else if (onTablet() ? !token.isEmpty() : !host.isEmpty() && !key.isEmpty()) {
+                if (onTablet()) startHere(); else showPage();
             }
             return true;
         }
@@ -385,6 +614,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        ui.postDelayed(this::pickUpGeminiCode, 300);
         if (web != null) web.onResume();
         if (showingPage) hideBars();
     }
