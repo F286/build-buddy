@@ -98,6 +98,8 @@ class OnTablet {
         synchronized (installing) {
             keep.mkdirs();
             migrateOldLayout();
+            // (an update that was interrupted, or an old runtime that couldn't be removed last time)
+            deleteTree(new File(ctx.getFilesDir(), "rt.old"));
             File mark = new File(rt, ".runtime-" + runtimeVersion);
             if (!mark.exists()) {
                 p.say("Unpacking Build Buddy (a few minutes, only the first time)…");
@@ -383,7 +385,9 @@ class OnTablet {
             try {
                 downloadAgy(what -> {});
                 cancelGeminiSignIn();
-                ProcessBuilder pb = inRuntime("/home", "/opt/agy/agy", "-p", "Reply with just the word ok.");
+                // (in a terminal of its own - with its input from a pipe, agy won't offer to sign in)
+                ProcessBuilder pb = inRuntime("/home", "/usr/bin/script", "-qfec", "/opt/agy/agy -p 'Reply with just the word ok.'", "/dev/null");
+                pb.environment().put("TERM", "dumb");
                 pb.redirectErrorStream(true);
                 Process pr = pb.start();
                 signIn = pr;
@@ -393,7 +397,7 @@ class OnTablet {
                 boolean sent = false;
                 while ((line = r.readLine()) != null) {
                     all.append(line).append('\n');
-                    String t = line.trim();
+                    String t = line.replaceAll("\u001B\\[[0-9;?]*[A-Za-z]", "").trim();
                     if (!sent && t.startsWith("https://accounts.google.com/")) { sent = true; cb.url(t); }
                 }
                 int code = pr.waitFor();
@@ -495,7 +499,10 @@ class OnTablet {
     }
 
     static void deleteTree(File f) {
-        if (f == null || !f.exists()) return;
+        if (f == null) return;
+        if (java.nio.file.Files.isSymbolicLink(f.toPath())) { f.delete(); return; } // (even one pointing nowhere)
+        if (!f.exists()) return;
+        if (f.isDirectory()) f.setWritable(true, true);
         // (symlinks are deleted, not followed)
         try {
             if (f.isDirectory() && !isSymlink(f)) {

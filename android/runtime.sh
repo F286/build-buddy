@@ -41,6 +41,9 @@ for l in libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libstdc++.so.
   [ -e /usr/lib/$l ] && cp -L /usr/lib/$l "$R/usr/lib/"
 done
 ln -s usr/lib "$R/lib64"
+# script(1) gives a program a terminal of its own: agy will only sign in when it thinks a person
+# is typing (OnTablet.startGeminiSignIn).
+cp /usr/bin/script "$R/usr/bin/script"
 printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$R/etc/resolv.conf"
 printf '127.0.0.1 localhost\n::1 localhost\n' > "$R/etc/hosts"
 printf 'hosts: files dns\n' > "$R/etc/nsswitch.conf"
