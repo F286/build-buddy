@@ -25,6 +25,9 @@ export function available() {
 
 const WORKER = `
 const { parentPort, workerData } = require('node:worker_threads');
+// After the creation on screen, before the building programs (giveWay in bins.mjs): on Linux this is
+// this thread and the ones it starts.
+try { require('node:os').setPriority(0, 5); } catch {}
 const sherpa = require(workerData.sherpa);
 const m = f => workerData.model + '/' + f;
 let rec;
@@ -101,7 +104,14 @@ export function warm(p) {
   return ears.ready;
 }
 
-export async function hear(file, p) {
+let line = Promise.resolve(); // one at a time, so one no longer wanted can be skipped before it starts
+export function hear(file, p, signal) {
+  const mine = line.then(() => (signal?.aborted ? '' : hearNow(file, p)));
+  line = mine.catch(() => {});
+  return mine;
+}
+
+async function hearNow(file, p) {
   const e = !ears || ears.key !== `${p.model}|${p.threads}` ? (warm(p), ears) : ears;
   await e.ready;
   const id = nextId++;

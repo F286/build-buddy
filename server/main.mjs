@@ -294,7 +294,10 @@ const routes = {
   'POST /api/transcribe': async (req, res, url) => {
     const t0 = Date.now();
     const q = url.searchParams;
-    const { text, alt = '' } = await speech.transcribe(await readBody(req), { context: speechContext(), talkMs: Number(q.get('speech')) });
+    const gone = new AbortController(); // (the page dropped it: the kid kept talking)
+    res.on('close', () => res.writableEnded || gone.abort());
+    const { text, alt = '' } = await speech.transcribe(await readBody(req), { context: speechContext(), talkMs: Number(q.get('speech')), signal: gone.signal });
+    if (gone.signal.aborted) return { text: '' };
     const muted = !text && micMuted();
     ai.log(`HEAR ${(q.get('ms') / 1000).toFixed(1)}s peak=${q.get('peak')} talk=${q.get('speech')}ms → ${JSON.stringify(text)}${alt ? ` / ${JSON.stringify(alt)}` : ''}${muted ? ' (MIC MUTED)' : ''} (${Date.now() - t0}ms)`);
     return { text, alt, muted };
@@ -306,7 +309,7 @@ const routes = {
   'GET /api/tts': async (req, res, url) => {
     const wav = await speech.speak(url.searchParams.get('text'));
     if (!wav) return send(res, 204, '', 'text/plain');
-    res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'max-age=86400' });
+    res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' });
     res.end(wav);
   },
 

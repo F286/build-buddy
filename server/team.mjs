@@ -26,7 +26,7 @@ import vm from 'node:vm';
 import { spawn, execFile } from 'node:child_process';
 import { config, helperSpeed, fastIn, runsFastMode, deviceNote } from './config.mjs';
 import * as usage from './usage.mjs';
-import { findBin, leadBrain, isQuitting } from './bins.mjs';
+import { findBin, leadBrain, isQuitting, giveWay } from './bins.mjs';
 import * as store from './store.mjs';
 import { buddyIntro, talkingRules, worldRules, gameRule, discoveryRule, buildingRules, userPrompt, pickLook, parseReply, applyEdits, field, log, noteSpeed, isBusy, WORK_DIR } from './ai.mjs';
 
@@ -382,6 +382,7 @@ function start(args) {
     stdio: ['pipe', 'pipe', 'pipe'],
     shell: process.platform === 'win32' && /\.cmd$/i.test(bin),
   });
+  giveWay(child);
   // Output that arrives before anyone listens (while warm) is kept for them.
   const proc = { child, early: [], onData: null, onClose: null, closed: null, err: '' };
   live.add(proc);

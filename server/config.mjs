@@ -158,7 +158,7 @@ export const DEFAULTS = {
   //             | browser (OS voices via speechSynthesis) | off
   tts: 'kokoro',
   kokoro: { bin: '', model: 'vendor/kokoro/model', voice: 'af_heart', speed: 1.0, threads: Math.max(2, Math.min(6, os.cpus().length - 2)) },
-  piper: { bin: '', voice: 'vendor/piper/voice.onnx', lengthScale: 1.1, speaker: null },
+  piper: { bin: '', voice: 'vendor/piper/voice.onnx', lengthScale: 1.1, speaker: null, recorded: '' },
   // resident: keep the speech engines loaded between uses (server/resident.mjs) - much quicker on
   // a slow processor (the tablet), at the cost of ~1 GB of memory held. Off on a computer.
   speech: { resident: false },

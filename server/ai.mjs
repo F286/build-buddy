@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { config, DATA, ROOT, fastIn, deviceNote, touchOnly } from './config.mjs';
 import * as usage from './usage.mjs';
-import { findBin, run, installed, leadBrain, isQuitting } from './bins.mjs';
+import { findBin, run, installed, leadBrain, isQuitting, giveWay } from './bins.mjs';
 import * as store from './store.mjs';
 import * as team from './team.mjs';
 import * as agents from './agents.mjs';
@@ -390,6 +390,7 @@ function startAgy(model) {
   if (!bin) throw new Error('Antigravity CLI (agy) not found (install it and run `agy` once to sign in)');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'buildbuddy-agy-'));
   const child = spawn(bin, agyArgs(model), { cwd: dir, env: agyEnv(), stdio: ['pipe', 'pipe', 'pipe'], shell: process.platform === 'win32' && /\.cmd$/i.test(bin) });
+  giveWay(child);
   // (Output that comes before anyone listens - while it waits - is kept for them.)
   const proc = { child, dir, early: [], ready: false, onData: null, onClose: null, closed: null, err: '' };
   child.stdout.setEncoding('utf8');

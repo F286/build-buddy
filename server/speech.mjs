@@ -76,7 +76,7 @@ export async function transcribe(wav, opts = {}) {
   const mode = config().stt;
   const p = mode === 'parakeet' || mode === 'both' ? parakeet() : null;
   if (!p?.ok) return { text: await transcribeWhisper(wav, opts) };
-  if (mode === 'parakeet' || !whisperOk()) return { text: await transcribeParakeet(wav, p) };
+  if (mode === 'parakeet' || !whisperOk()) return { text: await transcribeParakeet(wav, p, opts.signal) };
   // Both at once, sharing the CPU cores between them (~2.2 s together on an M1 Pro).
   const cores = config().whisper.threads;
   const whisperThreads = Math.max(2, Math.round(cores * 0.6));
@@ -114,13 +114,18 @@ export function warmUp() {
   if (p?.ok) resident.warm(p).catch(err => console.error(`listening couldn't load: ${err.message}`));
   if (c.tts === 'piper') {
     const bin = findBin('piper', c.piper.bin, PIPER_DIRS);
-    if (bin) resident.warmMouth(piperOpts(bin));
+    if (bin) {
+      resident.warmMouth(piperOpts(bin));
+      // (Its first sentence is its slowest: say one nobody hears.)
+      const f = path.join(TMP, `warm-${process.pid}.wav`);
+      resident.say('Hello! Let me get my voice ready for you.', f, piperOpts(bin)).catch(() => {}).finally(() => fs.rm(f, { force: true }, () => {}));
+    }
   }
 }
 
 const piperOpts = bin => ({ bin, voice: resolvePath(config().piper.voice), lengthScale: config().piper.lengthScale, speaker: config().piper.speaker ?? null });
 
-async function transcribeParakeet(wav, p) {
+async function transcribeParakeet(wav, p, signal) {
   const file = path.join(TMP, `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.wav`);
   fs.writeFileSync(file, wav);
   const m = f => path.join(p.model, f);
@@ -128,8 +133,9 @@ async function transcribeParakeet(wav, p) {
     // If the loaded one fails, fall back to a fresh program this time (slow, but it still hears).
     if (keepLoaded()) {
       try {
-        return tidy(await resident.hear(file, p));
+        return tidy(await resident.hear(file, p, signal));
       } catch (err) {
+        if (signal?.aborted) return '';
         console.error(`listening (kept loaded) failed, using the slow way: ${err.message}`);
       }
     }
@@ -187,13 +193,23 @@ export function speak(text) {
   return making.get(key);
 }
 
+// (A voice file replaced by a newer one mustn't be answered with the old one's saved clips.)
+function voiceStamp(c) {
+  try { return Math.round(fs.statSync(resolvePath(c.piper.voice)).mtimeMs); } catch { return ''; }
+}
+
 async function synthesize(text) {
   const c = config();
   const clean = speakable(text);
   if (!clean) return null;
   let k = c.tts === 'kokoro' ? kokoro() : null;
   if (k && !k.ok) k = null; // not installed: fall back to Piper rather than go quiet
-  const engine = k ? `kokoro|${k.sid}|${k.speed}` : `piper|${resolvePath(c.piper.voice)}|${c.piper.lengthScale}|${c.piper.speaker ?? ''}`;
+  // Fixed lines recorded ahead of time (the tablet: android/said.mjs); only ever for the voice they go with.
+  if (!k && c.piper.recorded && c.piper.speaker == null) {
+    const f = path.join(resolvePath(c.piper.recorded), `${crypto.createHash('sha1').update(clean).digest('hex')}.wav`);
+    if (fs.existsSync(f)) return fs.readFileSync(f);
+  }
+  const engine = k ? `kokoro|${k.sid}|${k.speed}` : `piper|${resolvePath(c.piper.voice)}|${voiceStamp(c)}|${c.piper.lengthScale}|${c.piper.speaker ?? ''}`;
   const key = crypto.createHash('sha1').update(`${engine}|${clean}`).digest('hex');
   const file = path.join(TTS_CACHE, `${key}.wav`);
   if (fs.existsSync(file)) return fs.readFileSync(file);

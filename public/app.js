@@ -45,6 +45,19 @@ function mood(name) {
   }
 }
 
+// Blinking and the microphone's invitation, a moment at a time: endless animations would keep the
+// whole screen redrawing (a third of a tablet's processor) under the creation.
+function once(el, name, ms) {
+  el.classList.add(name);
+  setTimeout(() => el.classList.remove(name), ms);
+}
+let fidgets = 0;
+setInterval(function fidget() {
+  if (document.hidden) return;
+  for (const el of buddyEls) if (el.offsetParent && !el.closest('[hidden]')) once(el, 'blink', 350);
+  if (fidgets++ % 2 === 0 && !micBtn.matches('.listening, .thinking, .nomic')) once(micBtn, 'invite', 1400);
+}, 4500);
+
 function cheer() {
   for (const el of buddyEls) {
     el.classList.remove('happy');
@@ -1222,15 +1235,15 @@ function onSamples(frame) {
   // "Talking" means clearly above the room's background noise. Built-in laptop mics can be
   // quiet, so keep the absolute minimum low.
   const loud = rms > Math.max(0.006, mic.floor * 4);
-  if (!loud) mic.floor = mic.floor * 0.97 + rms * 0.03; // follow the room's background noise
+  if (!loud) mic.floor = mic.floor * 0.985 + rms * 0.015; // follow the room's background noise
 
   if (!mic.recording) {
     // Keep the last half second, so a word started just before the key went down is caught.
     mic.preroll.push(frame);
-    if (mic.preroll.length > 12) mic.preroll.shift();
+    if (mic.preroll.length > 24) mic.preroll.shift();
     return;
   }
-  micBtn.style.setProperty('--level', String(1 + Math.min(0.5, rms * 12)));
+  showLevel(rms);
   mic.chunks.push(frame);
   for (let i = 0; i < frame.length; i++) mic.peak = Math.max(mic.peak, Math.abs(frame[i]));
   const ms = (frame.length / mic.rate) * 1000;
@@ -1241,10 +1254,47 @@ function onSamples(frame) {
     mic.silenceMs += ms;
   }
   const elapsed = performance.now() - mic.startedAt;
+  // Any sound at all (a softer bar than "loud") after the early listen began: it missed something.
+  // (Two batches running, ~40 ms: one click or rustle isn't a word.)
+  mic.stirring = rms > Math.max(0.0035, mic.floor * 2.2) ? mic.stirring + 1 : 0;
+  if (mic.early && mic.stirring >= 2) dropEarly();
+  if (mic.tapMode && mic.speechMs > 300 && mic.silenceMs > 500) listenEarly();
   // Tapped instead of held: stop by itself when they pause (or never start talking).
-  if (mic.tapMode && mic.speechMs > 300 && mic.silenceMs > 1600) stopListening();
+  if (mic.tapMode && mic.speechMs > 300 && mic.silenceMs > 1400) stopListening();
   else if (mic.tapMode && mic.speechMs < 150 && elapsed > 7000) stopListening();
   else if (elapsed > 30000) stopListening();
+}
+
+// The ring around the button follows the voice: up at once, down gently. (Drawn once per frame, and
+// only moved and scaled, which the tablet does without redrawing anything.)
+const ring = micBtn.querySelector('.ring');
+let level = 0;
+let levelDrawing = false;
+function showLevel(rms) {
+  level = Math.max(level * 0.8, Math.min(1, Math.sqrt(rms) * 3.2));
+  if (levelDrawing) return;
+  levelDrawing = true;
+  requestAnimationFrame(() => {
+    levelDrawing = false;
+    ring.style.transform = mic.recording ? `scale(${(1 + level * 0.5).toFixed(3)})` : '';
+  });
+}
+
+// They seem to have finished, but we wait a moment to be sure: turn what there is into words
+// meanwhile. If nothing more is heard those are the words, sooner; if it is, they're dropped.
+function listenEarly() {
+  if (state.config.stt !== 'parakeet') return; // (the others can't be told to stop)
+  if (mic.early || mic.triedEarly === mic.speechMs || mic.recognizer || mic.speechMs < 150) return;
+  mic.triedEarly = mic.speechMs;
+  const { chunks, peak, speechMs } = mic;
+  const stop = new AbortController();
+  mic.early = { speechMs, stop, words: wordsOf([...chunks], { heldMs: performance.now() - mic.startedAt, peak, speechMs, signal: stop.signal }) };
+}
+
+// (Told to the server too: one still waiting its turn is skipped, so it can't hold up the real one.)
+function dropEarly() {
+  mic.early.stop.abort();
+  mic.early = null;
 }
 
 function pressTalk() {
@@ -1270,7 +1320,7 @@ function pressTalk() {
   tellPage({ type: 'mute' });
   mood('listening');
   micBtn.classList.add('listening');
-  Object.assign(mic, { recording: true, tapMode: false, startedAt: performance.now(), speechMs: 0, silenceMs: 0, peak: 0, chunks: [...mic.preroll] });
+  Object.assign(mic, { recording: true, tapMode: false, startedAt: performance.now(), speechMs: 0, silenceMs: 0, peak: 0, early: null, triedEarly: 0, stirring: 0, chunks: [...mic.preroll] });
   // The 30 s limit in onSamples needs sound to arrive; if the microphone stalls, this one still
   // stops listening, so the button can never stay stuck on "listening".
   clearTimeout(mic.safety);
@@ -1292,6 +1342,8 @@ function releaseTalk() {
   if (performance.now() - mic.startedAt > 700) {
     // Walkie-talkie style. Kids often let go just before their last word ends, so keep
     // listening a moment longer.
+    // (Already quiet for a bit: the early listen can start.)
+    if (mic.silenceMs > 150) listenEarly();
     mic.tail = setTimeout(stopListening, 400);
   } else {
     mic.tapMode = true; // a quick tap: keep listening until they pause
@@ -1307,7 +1359,8 @@ async function stopListening() {
   sfx.stop();
   tellPage({ type: 'unmute' });
   micBtn.classList.remove('listening');
-  micBtn.style.setProperty('--level', '1');
+  level = 0;
+  ring.style.transform = '';
   mood(state.busy ? 'thinking' : null);
   focusStage();
   if (voice.queue.length && !voice.current) nextLine(); // anything the buddy held back
@@ -1322,14 +1375,15 @@ async function stopListening() {
   }
 
   const heldMs = performance.now() - mic.startedAt;
-  const { peak, speechMs, chunks } = mic;
+  const { peak, speechMs, chunks, early } = mic;
+  mic.early = null;
   mic.chunks = [];
   // Until it's words, what they said counts as a request in progress (if the time limit runs
   // out meanwhile, it still gets built).
   mic.transcribing++;
   let heardIt;
   try {
-    heardIt = await toWords(chunks, { heldMs, peak, speechMs });
+    heardIt = await toWords(chunks, { heldMs, peak, speechMs, early });
   } finally {
     mic.transcribing--;
   }
@@ -1346,7 +1400,7 @@ async function stopListening() {
 }
 
 // What they said, as words: { text, alt }, or { silent: true }, or { muted: true }.
-async function toWords(chunks, { heldMs, peak, speechMs }) {
+async function toWords(chunks, { heldMs, peak, speechMs, early }) {
   // Nothing but quiet: don't send it (whisper invents sentences from silence). If the sound
   // system has the microphone muted, say so.
   if (speechMs < 150 && peak < 0.05) {
@@ -1354,23 +1408,31 @@ async function toWords(chunks, { heldMs, peak, speechMs }) {
     return muted ? { muted: true } : { silent: true };
   }
 
+  mood('thinking');
+  micBtn.classList.add('thinking');
+  if (early?.speechMs === speechMs) {
+    const w = await early.words;
+    if (!w.failed) return w; // (else listen to all of it, as usual)
+  }
+  return wordsOf(chunks, { heldMs, peak, speechMs });
+}
+
+async function wordsOf(chunks, { heldMs, peak, speechMs, signal }) {
   // Quiet voices are easier to understand once they're turned up.
   // Speech engines want 16 kHz. The browser's own resampler does that cleanly (a quick average
   // muddied little voices, and the engines' built-in resamplers are rougher still).
-  const samples = await resample(concat(chunks), mic.rate, 16000);
-  const gain = Math.min(20, 0.9 / peak);
-  if (gain > 1) for (let i = 0; i < samples.length; i++) samples[i] *= gain;
-  const wav = encodeWav(samples, 16000);
-  mood('thinking');
-  micBtn.classList.add('thinking');
+  const gain = Math.max(1, Math.min(20, 0.9 / peak));
   try {
+    const samples = await resample(concat(chunks), mic.rate, 16000);
+    const wav = await packWav(samples, gain, 16000);
     const info = `ms=${Math.round(heldMs)}&speech=${Math.round(speechMs)}&peak=${peak.toFixed(4)}`;
-    const res = await fetch(`/api/transcribe?${info}`, { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-kidbuild': '1' }, body: wav });
+    const res = await fetch(`/api/transcribe?${info}`, { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-kidbuild': '1' }, body: wav, signal });
+    if (!res.ok) throw new Error(`listening failed (${res.status})`);
     const { text = '', alt = '', muted = false } = await res.json();
     return { text, alt, muted };
   } catch (err) {
-    console.warn('transcribe failed', err);
-    return { text: '' };
+    if (!signal?.aborted) console.warn('transcribe failed', err);
+    return { text: '', failed: true };
   }
 }
 
@@ -1414,27 +1476,25 @@ async function resample(input, from, to) {
   return (await ctx.startRendering()).getChannelData(0);
 }
 
-function encodeWav(samples, rate) {
-  const buf = new ArrayBuffer(44 + samples.length * 2);
-  const v = new DataView(buf);
-  const str = (o, s) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
-  str(0, 'RIFF');
-  v.setUint32(4, 36 + samples.length * 2, true);
-  str(8, 'WAVEfmt ');
-  v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true); // PCM
-  v.setUint16(22, 1, true); // mono
-  v.setUint32(24, rate, true);
-  v.setUint32(28, rate * 2, true);
-  v.setUint16(32, 2, true);
-  v.setUint16(34, 16, true);
-  str(36, 'data');
-  v.setUint32(40, samples.length * 2, true);
-  for (let i = 0; i < samples.length; i++) {
-    const s = Math.max(-1, Math.min(1, samples[i]));
-    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-  }
-  return new Blob([buf], { type: 'audio/wav' });
+// Turned up and packed as a WAV by a worker (wav-worker.js), so the creation keeps moving.
+let packer = null;
+function packWav(samples, gain, rate) {
+  packer ??= new Worker('wav-worker.js');
+  const worker = packer;
+  return new Promise((resolve, reject) => {
+    const { port1, port2 } = new MessageChannel();
+    const fail = e => {
+      if (packer === worker) packer = null; // (a fresh one next time)
+      reject(new Error(e.message || 'packing the recording failed'));
+    };
+    worker.addEventListener('error', fail, { once: true });
+    port1.onmessage = e => {
+      worker.removeEventListener('error', fail);
+      port1.close();
+      resolve(new Blob([e.data], { type: 'audio/wav' }));
+    };
+    packer.postMessage({ samples, gain, rate, port: port2 }, [port2]);
+  });
 }
 
 // ------------------------------------------------------------------------------------- buttons

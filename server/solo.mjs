@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, fastIn, fastEver, runsFastMode, deviceNote } from './config.mjs';
 import * as usage from './usage.mjs';
-import { findBin, leadBrain, isQuitting } from './bins.mjs';
+import { findBin, leadBrain, isQuitting, giveWay } from './bins.mjs';
 import * as store from './store.mjs';
 import { systemPrompt, pickLook, parseReply, applyEdits, field, log, noteSpeed, isBusy, WORK_DIR } from './ai.mjs';
 import { syntaxErrors, blankProblems, renameClashes } from './team.mjs';
@@ -181,6 +181,7 @@ export class Session {
     this.queue = [];
     this.err = '';
     this.child = spawn(bin, args, { cwd, ...(env && { env: { ...process.env, ...env } }), stdio: ['pipe', 'pipe', 'pipe'], shell: process.platform === 'win32' && /\.cmd$/i.test(bin) });
+    giveWay(this.child);
     let buf = '';
     this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data', d => {

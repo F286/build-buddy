@@ -1,8 +1,8 @@
-// Hands raw microphone samples to the page in ~40 ms batches.
+// Hands raw microphone samples to the page in ~20 ms batches.
 class Recorder extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.buf = new Float32Array(2048);
+    this.buf = new Float32Array(1024);
     this.n = 0;
   }
 

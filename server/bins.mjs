@@ -86,6 +86,13 @@ export function giveUp() {
 }
 export const carryOn = () => (givingUp = false);
 
+// On the tablet (speech kept loaded) building gives way to hearing and answering the kid: with the
+// processor busy, hearing took 3.5 s this way instead of 5. The programs it starts inherit it.
+export function giveWay(child) {
+  if (!config().speech?.resident || !child.pid) return;
+  try { os.setPriority(child.pid, 15); } catch {}
+}
+
 export function run(bin, args, { input = '', cwd, env, timeoutSec = 120, onStdout } = {}) {
   return new Promise((resolve, reject) => {
     if (quitting || givingUp) return reject(new Error('Build Buddy is quitting'));
@@ -96,6 +103,7 @@ export function run(bin, args, { input = '', cwd, env, timeoutSec = 120, onStdou
       shell: process.platform === 'win32' && /\.cmd$/i.test(bin),
     });
     runs.add(child);
+    if (/^(claude|agy|codex)/.test(path.basename(bin))) giveWay(child);
     child.on('close', () => runs.delete(child));
     let out = '';
     let err = '';

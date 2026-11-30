@@ -4,9 +4,9 @@
   ],
   "stt": "parakeet",
   "parakeet": {
-    "threads": 4
+    "threads": 3
   },
-  "tts": "tablet",
+  "tts": "piper",
   "team": {
     "leads": 1,
     "helpers": 2,
@@ -23,7 +23,7 @@
   },
   "piper": {
     "voice": "vendor/piper/sparky.onnx",
-    "speaker": 810,
-    "lengthScale": 1.0
+    "recorded": "vendor/piper/said",
+    "lengthScale": 0.93
   }
 }

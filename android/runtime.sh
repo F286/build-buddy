@@ -66,15 +66,14 @@ cp -r "$VENDOR/kokoro/sherpa-onnx" "$B/vendor/kokoro/"
 cp -r "$VENDOR/parakeet/tdt-0.6b-v2" "$B/vendor/parakeet/"
 cp -r "$VENDOR/piper/piper" "$B/vendor/piper/"
 cp "$VENDOR/piper/voice.onnx" "$VENDOR/piper/voice.onnx.json" "$B/vendor/piper/"
-# Sparky's voice on the tablet: Kokoro (the computer's voice) is ~6x too slow for this processor, so
-# Piper's LibriTTS-R voice, speaker 810 - of 909 Piper voices, the one whose voice print is closest
-# to Kokoro's af_heart (speaker-embedding cosine 0.66; the usual Amy voice: 0.57).
-VO=$CACHE/voices
-[ -s "$VO/en_US-libritts_r-medium.onnx" ] || { mkdir -p "$VO" && H=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/libritts_r/medium
-  curl -fsSL "$H/en_US-libritts_r-medium.onnx" -o "$VO/en_US-libritts_r-medium.onnx" && curl -fsSL "$H/en_US-libritts_r-medium.onnx.json" -o "$VO/en_US-libritts_r-medium.onnx.json"; }
-cp "$VO/en_US-libritts_r-medium.onnx" "$B/vendor/piper/sparky.onnx"
-# (this Piper reads only one-character phoneme names; newer voice files list a few longer ones it never uses)
-node -e 'const fs=require("fs"),[f,o]=process.argv.slice(1),j=JSON.parse(fs.readFileSync(f));for(const k of Object.keys(j.phoneme_id_map))if([...k].length>1)delete j.phoneme_id_map[k];fs.writeFileSync(o,JSON.stringify(j))' "$VO/en_US-libritts_r-medium.onnx.json" "$B/vendor/piper/sparky.onnx.json"
+# Sparky's voice on the tablet: Kokoro (the computer's voice) is ~6x too slow for this processor, so a
+# Piper voice trained on Kokoro af_heart recordings. Too big for git; kept in SPARKY_VOICE.
+SV=${SPARKY_VOICE:-$HOME/Work/sparky-voice/dist}
+[ -s "$SV/sparky.onnx" ] && [ -s "$SV/sparky.onnx.json" ] || { echo "no trained voice in $SV (set SPARKY_VOICE)" >&2; exit 1; }
+cp "$SV/sparky.onnx" "$SV/sparky.onnx.json" "$B/vendor/piper/"
+# (the lines Sparky always says are real Kokoro recordings)
+KOKORO="$VENDOR/kokoro" node said.mjs "$SV/said"
+cp -r "$SV/said" "$B/vendor/piper/said"
 # The tablet's own settings (see android/README.md): Claude only, voice by Piper (Kokoro is too
 # slow for the tablet's processor), Parakeet listening, no second "watch" run.
 # Speech kept loaded (server/resident.mjs) needs sherpa-onnx's Node addon.
