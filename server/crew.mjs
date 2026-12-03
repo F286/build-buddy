@@ -337,6 +337,9 @@ function makeWay(s) {
 export function warm() {
   if (!on()) return { warm: 0 };
   const before = session;
+  // (A build still finishing for the creation the kid left with New keeps its session: the next one
+  // starts when it's done.)
+  if (isBusy() && session?.projectId !== store.currentProject().id) return { warm: 0 };
   try {
     const s = sessionFor(store.currentProject().id, { renew: true });
     const others = config().team?.warm === false ? 0 : warmVoice() + keepRoleWarm('agentHelper', helperSystem(true), Math.max(7, maxHelpers()));

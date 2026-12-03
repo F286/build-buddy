@@ -454,6 +454,8 @@ export function warm() {
   warmedAt = Date.now();
   if (!enabled()) return { warm: 0 };
   const before = session;
+  // (A build still finishing for the creation the kid left with New keeps its session.)
+  if (isBusy() && session?.projectId !== store.currentProject().id) return { warm: 0 };
   try {
     const s = sessionFor(store.currentProject().id, { renew: true });
     // (Its helpers too: while the kid waits, they start on each job the moment it's written.)

@@ -512,6 +512,8 @@ export function warm() {
   if (!enabled()) return { warm: 0 };
   const p = store.currentProject();
   const before = session;
+  // (A build still finishing for the creation the kid left with New keeps its session.)
+  if (isBusy() && session?.projectId !== p.id) return { warm: 0 };
   try {
     return { warm: sessionFor(p.id, { renew: true }) === before ? 0 : 1 };
   } catch {

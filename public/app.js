@@ -25,6 +25,7 @@ const state = {
   timeUp: false, // the time limit ran out: the creation is put away until a grown-up adds time
   resumeKeep: null, // ...and this is the kid's progress to hand back when it returns
   sketch: null, // team mode's first look is on the stage: { html, kept } of what was there before
+  buildEpoch: 0, // which build the stage is waiting for (New moves on from a build: see leaveBuild)
 };
 
 async function api(path, body) {
@@ -116,6 +117,7 @@ const sfx = {
   oops: () => (tone(420, 0, 0.16, 'sawtooth', 0.05), tone(300, 0.14, 0.24, 'sawtooth', 0.05)),
   sparkle: () => [1319, 1568, 2093].forEach((f, i) => tone(f, i * 0.07, 0.25, 'sine', 0.05)),
   tick: () => tone(880, 0, 0.06, 'triangle', 0.06),
+  tap: () => tone(1250, 0, 0.035, 'triangle', 0.05),
   timeUp: () => [784, 659, 523, 392].forEach((f, i) => tone(f, i * 0.18, 0.5, 'triangle', 0.12)),
   // A big yawn: up, then a long slide down.
   yawn: () => glide([[0, 330], [0.35, 520], [0.6, 500], [1.5, 220]], 'triangle', 0.07),
@@ -139,6 +141,7 @@ const LINES = {
   silence: ["I didn't hear anything. Hold the space bar and talk to me!", 'Hold the space bar while you talk!'],
   unclear: ["Hmm, I didn't catch that. Can you say it again?", 'Say that one more time?'],
   wait: ["Wait a moment, I'm still building!"],
+  stuck: ['Oops, that one got stuck! What should we build now?'],
   atStart: ["We're already at the very beginning!"],
   wentBack: ['Okay, I went back!', 'Back one step!'],
   alreadyFresh: ['This page is fresh and empty! What should we build?'],
@@ -200,6 +203,10 @@ const forTouch = t => (TOUCH_ONLY ? t.replace(/\bthe space bar\b/g, 'the microph
 // What the screen says about keys, said for a touch screen instead (the tablet has no keyboard:
 // its grown-up panel opens with 5 quick taps in the top-left corner).
 if (TOUCH_ONLY) {
+  document.documentElement.classList.add('touch'); // (a slimmer dock: see app.css)
+  // (No going back on the tablet: the new page button takes its place on the left, so the microphone
+  // stays in the middle with the robot - and what it says - on the right.)
+  $('#dock .side.left').prepend($('#newBtn'));
   $('.how').setAttribute('aria-label', 'Hold the microphone button and talk');
   $('.how .spacebar').className = 'mic-hint';
   $('#timeUp small').textContent = 'Grown-ups: tap the top-left corner 5 times quickly to add more time.';
@@ -325,7 +332,9 @@ const CSP = [
 
 // `restore` (the kid's progress from the previous version) is handed to KB.keep in the page.
 function wrap(html, restore) {
-  const handOver = restore ? `<script>window.__kbRestore=${JSON.stringify(restore).replace(/</g, '\\u003c')}<\/script>` : '';
+  const handOver =
+    (restore ? `<script>window.__kbRestore=${JSON.stringify(restore).replace(/</g, '\\u003c')}<\/script>` : '') +
+    (sharpness.level() < 1 && !restore?.trial ? `<script>window.__kbDensity=${sharpness.level()}<\/script>` : '');
   const head =
     `<meta http-equiv="Content-Security-Policy" content="${CSP}">` +
     `${handOver}<script>${shim}<\/script><script type="importmap">${IMPORT_MAP}<\/script>`;
@@ -334,6 +343,79 @@ function wrap(html, restore) {
   return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
 }
 
+// Adaptive sharpness (the tablet): a creation that misses frames is drawn with fewer pixels - its
+// canvases sized for a lower pixel density, its layout untouched - and scaled up to fill the stage.
+// Three slow seconds out of four (under 58) step it down; a step must then prove itself (the next
+// eight seconds at least 2 fps quicker on average) or it's taken back and this version of the
+// creation is left sharp (what slows it isn't drawing). Half a minute at full speed tries one step
+// back up, once. Seconds with something over the stage, a build or listening don't count. What
+// each version of each creation needed is remembered, so it starts there next time.
+const sharpness = (() => {
+  const LEVELS = [1, 0.85, 0.7, 0.55];
+  let i = 0, top = 0, recent = [], fast = 0, climbed = false, key = '', trial = null, fixed = false;
+  const apply = () => tellPage({ type: 'density', ratio: LEVELS[i] });
+  const save = () => {
+    try {
+      if (key) localStorage.setItem(key, JSON.stringify({ i, top, fixed }));
+    } catch {}
+  };
+  const quiet = () => !document.hidden && state.html && !state.busy && !mic.recording && !mic.transcribing && !overlayOpen();
+  return {
+    level: () => LEVELS[i],
+    // a new page on the stage: start where this creation ran smoothly before
+    start(id, version) {
+      key = TOUCH_ONLY && id ? `density:${id}:${version}` : '';
+      let was = null;
+      try {
+        was = key && JSON.parse(localStorage.getItem(key) || 'null');
+      } catch {}
+      i = Math.min(was?.i ?? 0, LEVELS.length - 1);
+      top = Math.min(was?.top ?? 0, i);
+      fixed = Boolean(was?.fixed);
+      recent = [];
+      fast = 0;
+      climbed = false;
+      trial = null;
+    },
+    rate(fps) {
+      if (!key || fixed || !quiet()) return;
+      if (Date.now() - state.loadedAt < 4000) return; // (starting up is always a little slow)
+      if (trial) {
+        trial.after.push(fps);
+        if (trial.after.length < 8) return;
+        const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+        if (avg(trial.after) < avg(trial.before) + 2 && avg(trial.after) < 59) {
+          i = trial.from; // no better: drawing fewer pixels isn't what it needs
+          fixed = true;
+          apply();
+        }
+        trial = null;
+        save();
+        return;
+      }
+      recent = [...recent.slice(-3), fps];
+      if (fps < 58) {
+        fast = 0;
+        if (recent.filter(x => x < 58).length < 3 || i === LEVELS.length - 1) return;
+        if (climbed) top = i + 1; // the step up was too much: stay below it
+        climbed = false;
+        trial = { from: i, before: recent, after: [] };
+        i++;
+        recent = [];
+        apply();
+        save();
+      } else if (fps >= 59) {
+        if (++fast < 30 || i <= top) return;
+        i--;
+        fast = 0;
+        climbed = true;
+        apply();
+        save();
+      }
+    },
+  };
+})();
+
 function showPage(html, { restore = null } = {}) {
   state.html = html || '';
   state.pageErrors = [];
@@ -341,6 +423,7 @@ function showPage(html, { restore = null } = {}) {
   state.restoredAt = restore ? Date.now() : 0;
   if (!restore) state.kept = null;
   $('#welcome').hidden = Boolean(state.html);
+  sharpness.start(state.project?.id, state.project?.version);
   void frame.offsetWidth; // make sure the frame has its real size before the page starts
   expectLoad = true;
   // While time is up, nothing runs: keep the page (and any progress for it) for later.
@@ -412,6 +495,7 @@ addEventListener('message', e => {
     answers.get(d.id)(d);
     answers.delete(d.id);
   }
+  if (d.type === 'rate') sharpness.rate(d.fps);
   if (d.type === 'fps') {
     state.fps = d.fps;
     if (!$('#parent').hidden) showParentStatus();
@@ -533,7 +617,19 @@ function showSketch(html) {
   sfx.pop();
 }
 
+// New while something builds: the kid has moved on. The build finishes into the creation it was for,
+// out of sight and unheard (see `left` in build).
+function leaveBuild() {
+  state.buildEpoch++;
+  state.building = ''; // (asking for it again isn't a repeat any more)
+  stopBlocks();
+  micBtn.classList.remove('thinking');
+  if (!voice.current) mood(null);
+}
+
 async function build(body) {
+  const epoch = ++state.buildEpoch;
+  const left = () => epoch !== state.buildEpoch; // (the kid moved on to a fresh page)
   state.busy = true;
   state.building = body.text || '';
   state.fixing = Boolean(body.fix); // fixing a wobbly bit doesn't use up play time
@@ -545,7 +641,7 @@ async function build(body) {
   // If the AI hasn't said anything after a few seconds, fill the silence.
   let heardBack = false;
   // (agy's quick voice takes 2 to 5 s: the filler waits a little longer for it.)
-  const filler = setTimeout(() => !heardBack && !body.fix && !timer.overtime && say(line('filler')), state.config?.lead === 'agy' ? 6000 : 4000);
+  const filler = setTimeout(() => !heardBack && !body.fix && !timer.overtime && !left() && say(line('filler')), state.config?.lead === 'agy' ? 6000 : 4000);
 
   let result = null;
   let stalled = null;
@@ -571,6 +667,7 @@ async function build(body) {
       for (const line of lines) {
         if (!line.trim()) continue;
         const ev = JSON.parse(line);
+        if (left() && ['progress', 'say', 'narrate', 'sketch'].includes(ev.type)) continue;
         if (ev.type === 'progress') {
           progress.target = Math.max(progress.target, Math.floor(ev.chars / 110));
           progress.lastEvent = Date.now();
@@ -616,9 +713,10 @@ async function build(body) {
   // Try the team's page out of sight before it's shown, and if it crashes, have it repaired first,
   // so the kid never sees a page that crashes (a first look, if one is up, stays meanwhile).
   state.fixing = false; // the server counted the fix's time back up to here; trying it is play time
+  if (left()) result = null; // (it's saved with its own creation; this page has moved on)
   if (result?.html && /^claude (team|solo|agents)$/.test(result.backend)) result = await repairFirst(result);
   clearTimeout(filler);
-  stopBlocks();
+  if (!left()) stopBlocks();
   micBtn.classList.remove('thinking');
   state.busy = false;
   state.fixing = false;
@@ -631,7 +729,9 @@ async function build(body) {
     showPage(sketch.html, { restore: sketch.kept?.keep ? { keep: sketch.kept.keep } : null });
     state.kept = sketch.kept;
   }
-  if (!result || result.type === 'error') {
+  if (left()) {
+    // (nothing to show or say)
+  } else if (!result || result.type === 'error') {
     console.warn('build failed', result?.message);
     if (!quiet && !timer.overtime) {
       sfx.oops();
@@ -721,6 +821,9 @@ function heard(text, alt = '') {
     // Saying it again, or asking if it's ready, isn't something new to build after this one.
     if (STILL_BUILDING.test(text) || repeats(text, [state.building, ...state.queue])) return say(line('wait'));
     state.queue.push(text);
+    // (After New left a build behind, the stage is blank: what they just asked for is shown as on its
+    // way, while the old build finishes out of sight.)
+    if ($('#building').hidden) startBlocks({ text });
     showNext();
     say(line('queued'));
     warmTeam();
@@ -1228,13 +1331,37 @@ async function initMic() {
   }
 }
 
+// The tablet app tells the page when it goes out of sight (another app on top, the screen off) and
+// comes back: the microphone is let go of meanwhile (an always-open microphone in the background
+// once crashed the tablet's audio) and opened again on the way back.
+window.bbAway = away => {
+  if (away) {
+    if (mic.recording) {
+      micPointer = null;
+      stopListening();
+    }
+    mic.ready = false;
+    mic.nodes?.forEach(n => n.disconnect());
+    if (mic.nodes) mic.nodes[1].port.onmessage = null;
+    mic.nodes = null;
+    mic.stream?.getTracks().forEach(t => t.stop());
+    mic.stream = null;
+    mic.preroll = [];
+  } else if (!mic.ready && state.config.stt !== 'browser') {
+    initMic();
+  }
+};
+
 function onSamples(frame) {
   let sum = 0;
   for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
   const rms = Math.sqrt(sum / frame.length);
   // "Talking" means clearly above the room's background noise. Built-in laptop mics can be
   // quiet, so keep the absolute minimum low.
-  const loud = rms > Math.max(0.006, mic.floor * 4);
+  // (Capped: on a tablet the game's music and the buddy's own voice raise the background, and a
+  // threshold that follows it all the way up stops hearing the kid at all - then a quick tap listens
+  // for its full 7 s and nothing ends early.)
+  const loud = rms > Math.min(Math.max(0.006, mic.floor * 4), 0.03);
   if (!loud) mic.floor = mic.floor * 0.985 + rms * 0.015; // follow the room's background noise
 
   if (!mic.recording) {
@@ -1256,7 +1383,7 @@ function onSamples(frame) {
   const elapsed = performance.now() - mic.startedAt;
   // Any sound at all (a softer bar than "loud") after the early listen began: it missed something.
   // (Two batches running, ~40 ms: one click or rustle isn't a word.)
-  mic.stirring = rms > Math.max(0.0035, mic.floor * 2.2) ? mic.stirring + 1 : 0;
+  mic.stirring = rms > Math.min(Math.max(0.0035, mic.floor * 2.2), 0.016) ? mic.stirring + 1 : 0;
   if (mic.early && mic.stirring >= 2) dropEarly();
   if (mic.tapMode && mic.speechMs > 300 && mic.silenceMs > 500) listenEarly();
   // Tapped instead of held: stop by itself when they pause (or never start talking).
@@ -1425,7 +1552,7 @@ async function wordsOf(chunks, { heldMs, peak, speechMs, signal }) {
   try {
     const samples = await resample(concat(chunks), mic.rate, 16000);
     const wav = await packWav(samples, gain, 16000);
-    const info = `ms=${Math.round(heldMs)}&speech=${Math.round(speechMs)}&peak=${peak.toFixed(4)}`;
+    const info = `ms=${Math.round(heldMs)}&speech=${Math.round(speechMs)}&peak=${peak.toFixed(4)}&floor=${mic.floor.toFixed(4)}`;
     const res = await fetch(`/api/transcribe?${info}`, { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-kidbuild': '1' }, body: wav, signal });
     if (!res.ok) throw new Error(`listening failed (${res.status})`);
     const { text = '', alt = '', muted = false } = await res.json();
@@ -1499,21 +1626,35 @@ function packWav(samples, gain, rate) {
 
 // ------------------------------------------------------------------------------------- buttons
 
+// A button answers the moment a finger lands - it sinks in and clicks - even if what it does takes a
+// moment (the server is busy, or the creation is heavy).
 function onPress(el, fn) {
   el.addEventListener('pointerdown', e => {
     e.preventDefault(); // don't steal keyboard focus from the creation
+    pressed(el);
+    sfx.tap();
     fn(e);
   });
+}
+function pressed(el) {
+  el.classList.remove('pressed');
+  void el.offsetWidth; // (again from the start, for a second quick tap)
+  el.classList.add('pressed');
+  clearTimeout(el.pressedTimer);
+  el.pressedTimer = setTimeout(() => el.classList.remove('pressed'), 220);
 }
 
 // One finger at a time: a second finger (or a palm) on the button mustn't stop or restart listening.
 let micPointer = null;
+// (A finger whose lift was never seen - the system took the touch, e.g. a swipe from the screen's edge -
+// mustn't lock the button: a new first finger is the only one down, so it counts.)
 micBtn.addEventListener('pointerdown', e => {
   e.preventDefault();
-  if (micPointer !== null) return;
+  if (micPointer !== null && !e.isPrimary) return;
   micPointer = e.pointerId;
   try { micBtn.setPointerCapture(e.pointerId); } catch {}
   pressTalk();
+  if (!mic.recording) micPointer = null; // (nothing started: nothing to let go of)
 });
 const micLetGo = e => {
   if (e.pointerId !== micPointer) return;
@@ -1541,14 +1682,16 @@ onPress($('#undoBtn'), async () => {
 });
 
 onPress($('#newBtn'), async () => {
-  if (state.busy) return say(line('wait'));
   hush();
-  if (!state.html && !state.project?.versions) return say(line('alreadyFresh'));
-  const r = await api('/api/new', {});
-  state.project = r.project;
+  if (!state.busy && !state.html && !state.project?.versions) return say(line('alreadyFresh'));
+  // (The stage is cleared at once: the server may take a moment while it's busy building.)
+  if (state.busy) leaveBuild();
+  state.sketch = null;
   showPage('');
   sfx.tada();
   say(line('freshPage'));
+  const r = await api('/api/new', {}).catch(() => ({}));
+  if (r.project) state.project = r.project;
 });
 
 onPress($('#galleryBtn'), openGallery);
@@ -1735,6 +1878,7 @@ async function openParent() {
   state.fps = null;
   showParentStatus();
   showFastHint();
+  $('#parentMore').open = false; // (the everyday choices first: the rest is a tap away)
   $('#parent').hidden = false;
   if (state.html) tellPage({ type: 'fps?' }); // the answer fills in the frame rate
 }
@@ -1986,12 +2130,17 @@ setInterval(() => {
   state.project = s.project;
   showButtons();
   setTimer(s.timer); // before the page: if time is already up, it stays put away
-  showPage(s.html);
+  // (#hung: the tablet app started this page again because the creation stopped it answering, twice
+  // in a row - it isn't put back on the stage.)
+  const hung = location.hash === '#hung';
+  if (hung) history.replaceState(null, '', location.pathname);
+  showPage(hung ? '' : s.html);
   await initMic();
   await sleep(600);
   const name = state.config.kidName ? ` ${state.config.kidName}` : '';
   if (state.timeUp) return;
-  if (s.html) say(`Welcome back${name}! Hold the space bar to tell me what to change.`);
+  if (hung) say(line('stuck'));
+  else if (s.html) say(`Welcome back${name}! Hold the space bar to tell me what to change.`);
   else say(`Hi${name}! I'm ${state.config.buddyName}. Hold the space bar and tell me what you want to build!`);
   setTimeout(warmUp, 8000);
 })();

@@ -44,13 +44,40 @@ try {
 } catch (e) {
   parentPort.postMessage({ failed: String(e && e.message || e) });
 }
+// Long talk is heard in pieces of at most ~10 s, each cut at its quietest moment (between words).
+// The recognizer keeps the memory its longest piece needed, for good (measured: 1.1 GB loaded, 1.33 GB
+// after a 25 s clip, 1.56 GB after 45 s) - on a 3 GB tablet that was out of memory once a build ran
+// alongside (Android then killed the app). In pieces it stays at ~1.2 GB however long the kid
+// talks, and hears the same words (checked on 28 s of continuous speech).
+function pieces(x, rate) {
+  const most = rate * 10, least = rate * 5, step = Math.round(rate / 50); // (20 ms windows)
+  const out = [];
+  let at = 0;
+  while (x.length - at > most) {
+    let cut = at + most, quietest = Infinity;
+    for (let i = at + least; i + step <= at + most; i += step) {
+      let e = 0;
+      for (let j = i; j < i + step; j++) e += x[j] * x[j];
+      if (e < quietest) (quietest = e), (cut = i + (step >> 1));
+    }
+    out.push(x.subarray(at, cut));
+    at = cut;
+  }
+  out.push(x.subarray(at));
+  return out;
+}
 parentPort.on('message', ({ id, file }) => {
   try {
     const w = sherpa.readWave(file);
-    const s = rec.createStream();
-    s.acceptWaveform({ sampleRate: w.sampleRate, samples: w.samples });
-    rec.decode(s);
-    parentPort.postMessage({ id, text: rec.getResult(s).text || '' });
+    const said = [];
+    for (const piece of pieces(w.samples, w.sampleRate)) {
+      const s = rec.createStream();
+      s.acceptWaveform({ sampleRate: w.sampleRate, samples: piece });
+      rec.decode(s);
+      const t = (rec.getResult(s).text || '').trim();
+      if (t) said.push(t);
+    }
+    parentPort.postMessage({ id, text: said.join(' ') });
   } catch (e) {
     parentPort.postMessage({ id, error: String(e && e.message || e) });
   }

@@ -326,7 +326,7 @@ button {
   transition: transform 0.12s;
 }
 .round svg { width: 44px; height: 44px; }
-.round:active { transform: translateY(5px); box-shadow: 0 2px 0 #0004; }
+.round:active, .round.pressed { transform: translateY(5px); box-shadow: 0 2px 0 #0004; }
 .amber { background: var(--amber); }
 .violet { background: var(--violet); }
 .teal { background: var(--teal); }
@@ -731,3 +731,34 @@ button {
 body:has(#parent:not([hidden])) .bubble {
   z-index: 5;
 }
+
+/* ---------------------------------------------------------------- tablet (touch only) */
+
+/* A slimmer dock, so the creation gets more of the screen: the microphone, the robot and the new page
+   button stay (going back is for the computer's dock). */
+html.touch { --dock-h: 72px; }
+html.touch #dock { padding: 0 18px; }
+html.touch #undoBtn { display: none; }
+html.touch .round { width: 54px; height: 54px; box-shadow: 0 5px 0 #0004, inset 0 -4px 0 #0002; }
+html.touch .round svg { width: 30px; height: 30px; }
+html.touch .round:active, html.touch .round.pressed { transform: translateY(4px); box-shadow: 0 1px 0 #0004; }
+html.touch #micBtn { width: 66px; height: 66px; box-shadow: 0 5px 0 var(--coral-dark); }
+html.touch #micBtn svg { width: 36px; height: 36px; }
+html.touch #micBtn::after { inset: -16px -26px -6px; } /* (a big target, but not down at the screen's edge) */
+html.touch #micBtn .ring { inset: -7px; border-width: 6px; }
+html.touch #micBtn.listening { transform: translateY(3px) scale(1.08); box-shadow: 0 2px 0 var(--coral-dark); }
+html.touch #micBtn.thinking { box-shadow: 0 5px 0 #6d3fd6; }
+html.touch #micBtn.nomic { box-shadow: 0 5px 0 #6b7099; }
+html.touch .buddy { width: 50px; height: 52px; }
+html.touch .side { gap: 14px; }
+html.touch #stage { border-radius: 0 0 20px 20px; }
+
+/* The grown-ups' panel: the everyday choices on one screen, the rest folded under "More settings". */
+.panel .more { border-top: 2px solid #e6e8f4; padding-top: 12px; }
+.panel .more summary { cursor: pointer; font-weight: 500; color: #5b6090; list-style: none; padding: 4px 0; }
+.panel .more summary::before { content: '▸ '; }
+.panel .more[open] summary::before { content: '▾ '; }
+.panel .more-body { display: grid; gap: 16px; margin-top: 12px; }
+.panel #usageOpen { padding: 12px 22px; border-radius: 12px; background: #e6e8f4; color: var(--ink); font: inherit; }
+html.touch .panel { gap: 12px; padding: 20px 26px; }
+html.touch .panel h1 { font-size: 24px; }

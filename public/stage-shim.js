@@ -205,9 +205,12 @@
 
   // Sharp screens (2x) make canvas and 3D pages draw four times the pixels. Pages that size
   // themselves by devicePixelRatio get at most 1.5x: a little softer, a lot smoother.
+  // (The tablet may ask for fewer still while frames are being missed - see `sharpness` in app.js:
+  // the page then sizes its canvases smaller, its layout untouched, and the stage scales them up.)
   const realRatio = window.devicePixelRatio || 1;
+  let density = window.__kbDensity || 1;
   try {
-    Object.defineProperty(window, 'devicePixelRatio', { get: () => Math.min(realRatio, 1.5), configurable: true });
+    Object.defineProperty(window, 'devicePixelRatio', { get: () => Math.min(realRatio, 1.5) * density, configurable: true });
   } catch {}
 
   // Track the page's sound so the app can hush it while the kid is talking.
@@ -234,6 +237,22 @@
     if (window.HTMLElement) HTMLElement.prototype.focus = () => {};
   }
 
+  // How smoothly the page is running, every second, for the tablet's adaptive sharpness (see
+  // `sharpness` in app.js): it draws the page a little softer while frames are being missed.
+  if (!trial) {
+    let n = 0, t0 = performance.now();
+    const tick = now => {
+      n++;
+      if (now - t0 >= 1000) {
+        post({ type: 'rate', fps: Math.round((n * 1000) / (now - t0)) });
+        n = 0;
+        t0 = now;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
   addEventListener('message', e => {
     const d = e.data;
     if (e.source !== parent || !d?.kidbuild) return;
@@ -251,6 +270,10 @@
             .then(shot => post({ type: 'peek', id: d.id, screenshot: shot?.url || '', blank: Boolean(shot?.blank), errors: errors.slice() })),
         ),
       );
+    }
+    if (d.type === 'density' && d.ratio > 0 && d.ratio !== density) {
+      density = d.ratio;
+      dispatchEvent(new Event('resize')); // (pages size their canvases on resize)
     }
     if (d.type === 'fps?') {
       // Count animation frames for a second (shown in the grown-up panel).

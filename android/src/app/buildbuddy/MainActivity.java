@@ -335,6 +335,22 @@ public class MainActivity extends Activity {
                     return !req.getUrl().toString().startsWith(pageUrl()); // (stay in Build Buddy)
                 }
             });
+            // A page that stops answering (a creation stuck in a loop holds up the whole page, buttons
+            // and all): after ~15 s of touches going unanswered, start it again (onRenderProcessGone).
+            if (Build.VERSION.SDK_INT >= 29) {
+                web.setWebViewRenderProcessClient(new android.webkit.WebViewRenderProcessClient() {
+                    private int strikes = 0;
+                    @Override public void onRenderProcessUnresponsive(WebView v, android.webkit.WebViewRenderProcess p) {
+                        if (++strikes < 3 || p == null) return; // (asked about every 5 s while it's stuck)
+                        strikes = 0;
+                        long now = System.currentTimeMillis();
+                        hungAgain = now - hungAt < 60_000; // (stuck again right after: open it without the creation)
+                        hungAt = now;
+                        p.terminate();
+                    }
+                    @Override public void onRenderProcessResponsive(WebView v, android.webkit.WebViewRenderProcess p) { strikes = 0; }
+                });
+            }
             web.setWebChromeClient(new WebChromeClient() {
                 @Override
                 public void onPermissionRequest(PermissionRequest req) {
@@ -366,14 +382,19 @@ public class MainActivity extends Activity {
         }
         setContentView(web);
         hideBars();
+        pin();
         // The page opens the microphone as it starts, so ask for it first and load the page after.
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             loadAfterAsking = true;
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
         } else {
-            web.loadUrl(pageUrl());
+            web.loadUrl(pageUrl() + (hungAgain ? "#hung" : ""));
+            hungAgain = false;
         }
     }
+
+    private long hungAt = 0;
+    private boolean hungAgain = false;
 
     // The computer isn't answering (asleep, Build Buddy not started, wrong address): say so
     // gently and keep trying.
@@ -417,6 +438,7 @@ public class MainActivity extends Activity {
 
     private void showMicHelp() {
         showingPage = false;
+        unpin(); // (it opens the tablet's settings)
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(60, 60, 60, 60);
@@ -442,6 +464,7 @@ public class MainActivity extends Activity {
     class Bridge {
         @JavascriptInterface public void close() {
             ui.post(() -> {
+                unpin();
                 if (onTablet()) ServerService.stop(MainActivity.this); // (Quit: nothing keeps running)
                 finish();
             });
@@ -526,6 +549,7 @@ public class MainActivity extends Activity {
 
     private void showSettings(String note) {
         showingPage = false;
+        unpin(); // (a grown-up is here: they may need to leave, e.g. to the Wi-Fi settings)
         // (Full screen, the on-screen keyboard would cover the fields: settings show the bars.)
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
@@ -714,7 +738,63 @@ public class MainActivity extends Activity {
 
     // ---- Full screen, and keys ----------------------------------------------------------------
 
+    // Pinned while the kids' page shows (Android's screen pinning): a swipe from the bottom edge can
+    // show the system's buttons, and Home sits right under the microphone button. Pinned, Home and
+    // Overview do nothing; a grown-up leaves with Quit in the grown-up panel, the setup corner, or by
+    // holding Back and Overview together.
+    // Asked once each time the app starts: Android shows its own "App is pinned" note (OK / No thanks),
+    // and a kid who answers No thanks isn't asked again and again.
+    private boolean pinAsked = false;
+
+    private void pin() {
+        if (!showingPage || isEmulator() || testing() || pinAsked) return;
+        pinAsked = true;
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am.getLockTaskModeState() == android.app.ActivityManager.LOCK_TASK_MODE_NONE) startLockTask();
+        } catch (Exception ignored) {}
+    }
+
+    // (For trying the app out over USB: `adb shell setprop debug.buildbuddy.nopin 1` - gone after a
+    // restart - keeps it unpinned, since leaving pinning locks the tablet, e.g. when an update installs.)
+    private static boolean testing() {
+        try {
+            return "1".equals(Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.buildbuddy.nopin"));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void unpin() {
+        try { stopLockTask(); } catch (Exception ignored) {}
+    }
+
+    // Android's own buttons (back, home, overview) sit right over the microphone. They come back on a
+    // swipe from the edge - and on Fire tablets also after a dialog, a toast, the "App is pinned"
+    // note or the keyboard, without always going away again. Whenever they show while a creation is
+    // up, they're put away again 2 s later (time enough for a grown-up's tap on one).
+    private boolean barsWatched = false;
+    private final Runnable rehide = () -> { if (showingPage && hasWindowFocus()) hideBars(); };
+
+    // Steady speed while a creation is on screen: Android lowers the processor's and graphics' clocks
+    // when nobody is touching the screen, and a busy scene then slips under 60 frames per second
+    // (55-56 untouched against 60 while being tapped, on a Fire HD 8). Where the tablet offers it,
+    // sustained performance mode keeps the clocks steady instead.
+    private void steadySpeed(boolean on) {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            if (Build.VERSION.SDK_INT >= 24 && pm != null && pm.isSustainedPerformanceModeSupported()) getWindow().setSustainedPerformanceMode(on);
+        } catch (Exception ignored) {}
+    }
+
     private void hideBars() {
+        if (!barsWatched) {
+            barsWatched = true;
+            getWindow().getDecorView().setOnSystemUiVisibilityChangeListener(v -> {
+                ui.removeCallbacks(rehide);
+                if (showingPage && (v & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0) ui.postDelayed(rehide, 2000);
+            });
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -724,7 +804,11 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
-        if (focus && showingPage) hideBars();
+        if (showingPage) {
+            if (focus) hideBars();
+            ui.removeCallbacks(rehide);
+            ui.postDelayed(rehide, focus ? 600 : 2000); // (and again once whatever took focus has gone)
+        }
     }
 
     // Back closes whatever is open over the creation (Escape on the computer), never the app.
@@ -755,21 +839,33 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         ui.removeCallbacks(idleStop);
-        if (onTablet() && !token.isEmpty() && !starting && showingPage && !ServerService.tablet(this).answering()) startHere();
+        // (Asking the server is a network call: Android stops an app that makes one on this thread.)
+        if (onTablet() && !token.isEmpty() && !starting && showingPage) {
+            OnTablet t = ServerService.tablet(this);
+            new Thread(() -> { if (!t.answering()) ui.post(() -> { if (!starting && showingPage) startHere(); }); }, "check-server").start();
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        if (web != null) web.onPause();
+        if (web != null) {
+            // The page lets go of the microphone while the app is away (an always-open microphone in the
+            // background once crashed the tablet's audio), and opens it again on the way back.
+            web.evaluateJavascript("window.bbAway && bbAway(true)", null);
+            web.onPause();
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         ui.postDelayed(this::pickUpGeminiCode, 300);
-        if (web != null) web.onResume();
-        if (showingPage) hideBars();
+        if (web != null) {
+            web.onResume();
+            web.evaluateJavascript("window.bbAway && bbAway(false)", null);
+        }
+        if (showingPage) { hideBars(); pin(); steadySpeed(true); }
     }
 
     @Override

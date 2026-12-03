@@ -105,9 +105,10 @@ export function dropVersion(p, n) {
   return save(p);
 }
 
-export function newProject() {
+// fresh: always a new one (something is being built into the current one, blank as it may be now).
+export function newProject({ fresh = false } = {}) {
   const p = currentProject();
-  return p.versions.length ? create() : p; // reuse an untouched blank project
+  return p.versions.length || fresh ? create() : p; // reuse an untouched blank project
 }
 
 export function open(id) {

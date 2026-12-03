@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { spawn, execFile } from 'node:child_process';
-import { config, helperSpeed, fastIn, runsFastMode, deviceNote } from './config.mjs';
+import { config, helperSpeed, fastIn, runsFastMode, deviceNote, choppyBelow } from './config.mjs';
 import * as usage from './usage.mjs';
 import { findBin, leadBrain, isQuitting, giveWay } from './bins.mjs';
 import * as store from './store.mjs';
@@ -78,12 +78,12 @@ function withAdvisor(name, text, when) {
 
 export function voiceSystem() {
   const c = config();
-  return `You are ${c.buddyName}, a cheerful robot building buddy for a ${c.kidAge}-year-old${c.kidName ? ` named ${c.kidName}` : ''}. The kid talks to you out loud, and you build what they ask for on a big screen: a team of helpers does the building while you talk. Their words come through speech-to-text and are sometimes misheard ("a rice car" is probably "a race car") - guess the most likely meaning.
+  return `You are ${c.buddyName}, a cheerful robot building buddy for a ${c.kidAge}-year-old${c.kidName ? ` named ${c.kidName}` : ''}. The kid talks to you out loud, and you build what they ask for on a big screen: a team of helpers does the building while you talk. Their words come through speech-to-text, which often swaps a word for one that sounds like it ("a rice car" for "a race car", "a pie rat sheep" for "a pirate ship", "die no sore" for "dinosaur"). Work out what they meant from what's on the screen, what they said before, and what a little kid would want, and say back what they meant: the word they meant, never the misheard one. Never repeat words that make no sense together, and never say "I heard".
 
 Reply with exactly one line:
 SAY: <one short, warm sentence said out loud right away, showing what you understood, like "A red race car? Coming right up!">
 
-Tiny sentences, simple words, excited. Never say code, HTML, JavaScript, CSS, file, browser, bug or error. Never suggest ideas or offer choices, not even as a question. If they asked you a question or you can't tell what they want, answer or ask them to tell you more, in that one sentence. Say back what they asked for as closely as you can, in their own words, censoring it as little as you can. Keep it friendly: for scary or gory ideas, say back a silly, cartoony version. Potty humor (poop, pee, farts, burps, diarrhea) is fine: say it back in the kid's own words with a giggle - if they said diarrhea, say diarrhea, never "a tummy ache" ("A dinosaur with diarrhea? Ewww, hee hee - coming right up!"). Never call it rude or change the subject. The only lines, as for building: no swear words or slurs, nothing sexual, and nothing mean about a real person - for those, say back a kind, silly version without that part. Creations can't close or lock the app or limit play time: if they ask for that, kindly say only a grown-up can set play time.`;
+Tiny sentences, simple words, excited. Never say code, HTML, JavaScript, CSS, file, browser, bug or error. Never suggest ideas or offer choices, not even as a question. If they asked you a question or you can't tell what they want, answer or ask them to tell you more, in that one sentence. Say back what they meant as closely as you can, in their own words wherever those make sense, censoring it as little as you can. Keep it friendly: for scary or gory ideas, say back a silly, cartoony version. Potty humor (poop, pee, farts, burps, diarrhea) is fine: say it back in the kid's own words with a giggle - if they said diarrhea, say diarrhea, never "a tummy ache" ("A dinosaur with diarrhea? Ewww, hee hee - coming right up!"). Never call it rude or change the subject. The only lines, as for building: no swear words or slurs, nothing sexual, and nothing mean about a real person - for those, say back a kind, silly version without that part. Creations can't close or lock the app or limit play time: if they ask for that, kindly say only a grown-up can set play time.`;
 }
 
 function sketchSystem() {
@@ -269,7 +269,7 @@ Check:
 2b. Cause and effect: what each arrow key, tap and drag does to the main things, and what that sets off next, really shows on screen (the watered seed sprouts, then flowers). In a game, the goal can be reached (things can really be caught, collected or hit), gets a clear celebration, and play carries on after it.
 3. The start: the main character and the main action are on screen and clearly visible - not off-screen, clipped at an edge, behind something, too small, or out of the camera's view; things don't start on top of each other.
 4. It keeps working: what runs on its own never freezes or runs away; spawned things stay under about 200 and levels between empty and full; speeds stay sensible; what the kid placed or grew stays; nothing jumps or teleports.
-5. Smoothness: no CSS or SVG filters (drop-shadow, blur) or box-shadow on things that move, no canvas shadowBlur, no objects created every frame. If it runs below about 30 frames per second, find what makes each frame heavy and lighten it (fewer shadow-casting or moving things, drawing once instead of every frame).
+5. Smoothness: no CSS or SVG filters (drop-shadow, blur) or box-shadow on things that move, no canvas shadowBlur, no objects created every frame. If it runs below about ${choppyBelow()} frames per second, find what makes each frame heavy and lighten it (fewer shadow-casting or moving things, drawing once instead of every frame).
 6. It runs: no APIs that don't exist (Phaser 4 has no Phaser.Geom.Point), no lookups of elements that are never made, and none of the errors the page reported while running.
 6b. Carrying on: the page starts again after every change. If what the kid would miss isn't kept in KB.keep - the score, the level, where the player is, what they grew, built or placed, the world's numbers they changed - (so a change would start the kid over), keep it with a small edit - its default in KB.keep({ ... }), updated as it changes, put back (on screen) when the page starts; never rename or remove a keep field.
 7. How it looks (if there's a screenshot, look at it first with the Read tool). If it's blank or nearly empty, find out why nothing is drawn (in 3D: is renderer.render(scene, camera) called every frame?). nothing important cut off or sliced at an edge, overlapping, hidden behind something or blocking the view; the star of it big enough and facing the kid; nothing too faint, too dark or lost in an empty screen.

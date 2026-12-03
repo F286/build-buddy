@@ -299,7 +299,7 @@ const routes = {
     const { text, alt = '' } = await speech.transcribe(await readBody(req), { context: speechContext(), talkMs: Number(q.get('speech')), signal: gone.signal });
     if (gone.signal.aborted) return { text: '' };
     const muted = !text && micMuted();
-    ai.log(`HEAR ${(q.get('ms') / 1000).toFixed(1)}s peak=${q.get('peak')} talk=${q.get('speech')}ms → ${JSON.stringify(text)}${alt ? ` / ${JSON.stringify(alt)}` : ''}${muted ? ' (MIC MUTED)' : ''} (${Date.now() - t0}ms)`);
+    ai.log(`HEAR ${(q.get('ms') / 1000).toFixed(1)}s peak=${q.get('peak')}${q.get('floor') ? ` floor=${q.get('floor')}` : ''} talk=${q.get('speech')}ms → ${JSON.stringify(text)}${alt ? ` / ${JSON.stringify(alt)}` : ''}${muted ? ' (MIC MUTED)' : ''} (${Date.now() - t0}ms)`);
     return { text, alt, muted };
   },
 
@@ -333,9 +333,10 @@ const routes = {
     return { dropped: true };
   },
 
+  // (While something is building, a fresh page is a new creation: what's building finishes into the
+  // one it was asked for, which the kid has moved on from.)
   'POST /api/new': () => {
-    if (ai.isBusy()) return { error: 'busy' };
-    const p = store.newProject();
+    const p = store.newProject({ fresh: ai.isBusy() });
     return { project: projectInfo(p), html: '' };
   },
 

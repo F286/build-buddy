@@ -4,7 +4,7 @@
 // creation is running plus a screenshot (public/stage-shim.js → public/app.js → POST /api/watch).
 import fs from 'node:fs';
 import path from 'node:path';
-import { config } from './config.mjs';
+import { config, choppyBelow } from './config.mjs';
 import * as store from './store.mjs';
 import * as ai from './ai.mjs';
 import { installed } from './bins.mjs';
@@ -22,7 +22,7 @@ function systemPrompt() {
 - the player or important things stuck, off screen, invisible or out of reach
 - controls that can't work, or a game that can't go on (no way to keep playing or start again)
 - something the kid recently asked for that clearly isn't there or doesn't work
-- running choppy (under about 30 frames per second)
+- running choppy (under about ${choppyBelow()} frames per second)
 
 2. Only if it works and polish is allowed (VERDICT: polish): at most two tiny touches that make what is already there look or feel a little better - smoother movement, something overlapping or cut off, something too small to see or too fast to catch, a missing bounce or sound when it's touched. Never add new things, never change what the kid chose (colors, sizes, characters, rules, how it's played), never restyle it. If you're not sure a touch is clearly better, don't make it.
 

@@ -16,7 +16,7 @@
 // the overwatch), it's handed the page as it is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, helperSpeed, fastIn, fastEver, deviceNote } from './config.mjs';
+import { config, helperSpeed, fastIn, fastEver, deviceNote, choppyBelow } from './config.mjs';
 import * as store from './store.mjs';
 import { buddyIntro, talkingRules, worldRules, buildingRules, pickLook, parseReply, field, log, isBusy, WORK_DIR } from './ai.mjs';
 import { Session } from './solo.mjs';
@@ -570,6 +570,9 @@ export function warm() {
   if (crew.on()) return crew.warm(); // (its helpers are Build Buddy's own programs: crew.mjs)
   if (!enabled()) return { warm: 0 };
   const before = session;
+  // (A build still finishing for the creation the kid left with New keeps its session: the next one
+  // starts when it's done.)
+  if (isBusy() && session?.projectId !== store.currentProject().id) return { warm: 0 };
   try {
     const s = sessionFor(store.currentProject().id, { renew: true });
     return { warm: (s === before ? 0 : 1) + (config().team?.warm === false ? 0 : warmVoice()) };
@@ -837,7 +840,7 @@ export async function build({ page, history, text, alt, fix, title = '', look = 
 
 function running(report, shot) {
   const r = report || {};
-  const slow = r.fps != null && r.fps < 30 ? '\nIf that feels slow, make each frame lighter - never by taking away what the look asked for.' : '';
+  const slow = r.fps != null && r.fps < choppyBelow() ? '\nIf that feels slow, make each frame lighter - never by taking away what the look asked for.' : '';
   return `<how_it_is_running>\nRunning at ${r.fps ?? '?'} frames per second${r.canvas ? ` on a ${r.canvas} canvas` : ''}.${slow}\nErrors while running: ${r.errors?.length ? r.errors.slice(-5).join(' | ') : 'none'}\n</how_it_is_running>\n\n${
     shot ? `A screenshot of it right now is in the file ${shot} - look at it first (with the Read tool).` : 'There is no screenshot, so judge from the files.'
   }`;
