@@ -787,7 +787,7 @@ async function agyFastChange({ page, history, text, alt, look, last, p, w, s, se
     wakeHedge = resolve;
     setTimeout(resolve, 4500);
   }).then(() => {
-    if (wrote0 || stops[1].signal.aborted || stopAll.signal.aborted) throw new Error('not needed');
+    if (wrote0 || config().team?.hedge === false || stops[1].signal.aborted || stopAll.signal.aborted) throw new Error('not needed');
     return runOne(stops[1], 1);
   });
   const racers = [firstRacer, secondRacer];
@@ -851,8 +851,8 @@ export async function build({ page, history, text, alt, fix, title = '', look = 
     emit({ type: 'say', text: line });
   };
   const voiceP = !fix
-    ? (onAgy() ? agyVoice({ history, text, alt, title: p.title || title, wantDone: Boolean(page) }, sayNow) : speakFirst({ history, text, alt, title }, sayNow)).catch(err => {
-        log(`agents voice failed: ${err.message.replace(/\s+/g, ' ').slice(0, 160)}`);
+    ? (onAgy() ? agyVoice({ history, text, alt, title: p.title || title, wantDone: Boolean(page) }, sayNow, { signal }) : speakFirst({ history, text, alt, title }, sayNow, { signal })).catch(err => {
+        if (!signal.aborted) log(`agents voice failed: ${err.message.replace(/\s+/g, ' ').slice(0, 160)}`);
         return { say: '', done: '' };
       })
     : Promise.resolve({ say: '', done: '' });
@@ -861,6 +861,7 @@ export async function build({ page, history, text, alt, fix, title = '', look = 
     const fastRes = await agyFastChange({ page, history, text, alt, look, last, p, w, s, secs, voiceP, stopAll }, emit, state);
     if (fastRes) {
       over = true;
+      stopAll.abort();
       return fastRes;
     }
   }

@@ -351,9 +351,12 @@ export function perfNote(report) {
   const lines = [];
   if (r.draw) lines.push(`Drawing: ${r.draw}.`);
   if (r.fps != null && r.fps < choppyBelow()) {
+    const is3d = /\bWebGL\b/.test(r.draw || '');
     lines.push(
       touchOnly()
-        ? 'That is below 60 fps on this tablet. Use the Drawing counts above to fix the real cause: bake static scenery, dashed outlines (setLineDash), clip() paths, and repeated character shapes onto offscreen canvases/sprites once and stamp with drawImage. Do NOT just shrink canvas resolution unless draw calls are already low - and never take away what the look asked for.'
+        ? is3d
+          ? 'That is below 60 fps on this tablet. Use the Drawing counts above to fix the real cause: turn off renderer.shadowMap (use flat soft shadow discs on the ground instead), keep lights to at most 2 (hemisphere + directional), use MeshLambertMaterial/MeshToonMaterial with low-segment geometry, and batch repeated scenery/items with InstancedMesh - never take away what the look asked for.'
+          : 'That is below 60 fps on this tablet. Use the Drawing counts above to fix the real cause: bake static scenery, dashed outlines (setLineDash), clip() paths, and repeated character shapes onto offscreen canvases/sprites once and stamp with drawImage. Do NOT just shrink canvas resolution unless draw calls are already low - and never take away what the look asked for.'
         : 'If that feels slow, make each frame lighter (fewer separate draws, meshes, lights or shadow-casters, nothing made every frame) - never by taking away what the look asked for.',
     );
   }
@@ -379,4 +382,5 @@ Its graphics are slow - about a tenth of a laptop's - and it must still run at a
 - Draw each character or object once onto its own small offscreen canvas (a sprite) and drawImage it each frame, instead of drawing its body, eyes, stitches and outline shape by shape every frame.
 - Draw many small things that look the same (snow, stars, sparkles) as one path filled once, or as drawImage of one tiny sprite - never a separate fill, gradient or save/restore for each.
 - Make gradients and patterns once, never inside the animation loop. Avoid dashed outlines (setLineDash), clip(), shadowBlur and ctx.filter in the loop - bake them into the sprites once instead.
+- In 3D (Three.js): avoid shadow maps (use flat soft shadow discs on the ground instead), keep lights to 2 (hemisphere + sun), use MeshLambertMaterial or MeshToonMaterial with low-segment geometry, and use InstancedMesh for repeated scenery or items.
 - At most about 60 moving particles at once, and remove what has finished or left the screen so nothing piles up over time.`;

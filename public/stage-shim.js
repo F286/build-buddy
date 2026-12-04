@@ -123,20 +123,27 @@
     const biggest = [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0];
     const behind = backgroundOf(biggest) || backgroundOf(document.body) || backgroundOf(document.documentElement) || '#ffffff';
 
-    const shot = new OffscreenCanvas(w, h);
-    const g = shot.getContext('2d');
+    const mkCanvas = (cw, ch) => {
+      const c = document.createElement('canvas');
+      c.width = cw;
+      c.height = ch;
+      return c;
+    };
+    const shot = mkCanvas(w, h);
+    const g = shot.getContext('2d', { willReadFrequently: true });
     g.imageSmoothingQuality = 'medium';
     // See-through parts show the page's background: paint that first, or they come out black
     // and the overwatch thinks the screen is dark.
     g.fillStyle = behind;
     g.fillRect(0, 0, w, h);
     const pictures = [];
+    const probe8 = mkCanvas(8, 8).getContext('2d', { willReadFrequently: true });
     for (const l of layers) {
       const bitmap = await l.bitmap;
       if (!bitmap) continue;
-      const tiny = new OffscreenCanvas(8, 8).getContext('2d');
-      tiny.drawImage(bitmap, 0, 0, 8, 8);
-      const px = tiny.getImageData(0, 0, 8, 8).data;
+      probe8.clearRect(0, 0, 8, 8);
+      probe8.drawImage(bitmap, 0, 0, 8, 8);
+      const px = probe8.getImageData(0, 0, 8, 8).data;
       let alpha = 0;
       for (let i = 3; i < px.length; i += 4) alpha += px[i];
       pictures.push({ r: l.r, bitmap, under: alpha > 64 * 230 });
@@ -160,29 +167,26 @@
       // The canvases alone, then.
     }
     pictures.filter(p => !p.under).forEach(put);
-    const tiny = new OffscreenCanvas(24, 16);
-    tiny.getContext('2d').drawImage(shot, 0, 0, 24, 16);
-    const px = tiny.getContext('2d').getImageData(0, 0, 24, 16).data;
-    const blob = await shot.convertToBlob({ type: 'image/jpeg', quality: 0.75 });
-    const url = await new Promise(r => {
-      const reader = new FileReader();
-      reader.onload = () => r(reader.result);
-      reader.readAsDataURL(blob);
-    });
+    const tiny = mkCanvas(24, 16).getContext('2d', { willReadFrequently: true });
+    tiny.drawImage(shot, 0, 0, 24, 16);
+    const px = tiny.getImageData(0, 0, 24, 16).data;
+    // (toDataURL on a software 2D canvas avoids an Android WebView hang in OffscreenCanvas.convertToBlob
+    // seen on Phaser 4 WebGL scenes - measured 18 ms vs >2.5 s timeout.)
+    const url = shot.toDataURL('image/jpeg', 0.75);
     return { url, blank: px.every((v, i) => v === px[i % 4]) };
   }
 
   // Briefly watch 2D/WebGL draw calls during inspect() only (zero overhead during normal play),
   // so polishers see what makes a slow creation heavy instead of guessing.
   function startDrawProbe() {
-    const c = { fill: 0, stroke: 0, dashed: 0, rect: 0, img: 0, text: 0, clip: 0, grad: 0, shadow: 0, filter: 0, gl: 0 };
+    const c = { fill: 0, stroke: 0, dashed: 0, rect: 0, img: 0, text: 0, clip: 0, grad: 0, shadow: 0, filter: 0, gl: 0, fbo: 0 };
     const restore = [];
     let restored = false;
     const patch = (proto, name, fn) => {
       if (!proto || typeof proto[name] !== 'function') return;
       const orig = proto[name];
       const wrapped = function (...a) {
-        if (!restored) fn.call(this);
+        if (!restored) fn.apply(this, a);
         return orig.apply(this, a);
       };
       proto[name] = wrapped;
@@ -212,6 +216,7 @@
       for (const m of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
         patch(GL, m, () => { c.gl++; });
       }
+      patch(GL, 'bindFramebuffer', function (_target, fb) { if (fb) c.fbo++; });
     }
     return frames => {
       if (!restored) {
@@ -237,7 +242,8 @@
         ].filter(Boolean);
         parts.push(detail.length ? `~${total2d} 2D draws/frame (${detail.join(', ')})` : `~${total2d} 2D draws/frame`);
       }
-      if (pf(c.gl) > 0) parts.push(`~${pf(c.gl)} WebGL draws/frame`);
+      const fbo = pf(c.fbo);
+      if (pf(c.gl) > 0) parts.push(`~${pf(c.gl)} WebGL draws/frame${fbo ? ` (${fbo} shadow/FBO ${fbo === 1 ? 'pass' : 'passes'})` : ''}`);
       return parts.join('; ');
     };
   }
@@ -434,17 +440,19 @@
   // Warm up the screenshot machinery with a tiny practice shot soon after the page starts: the
   // first real one would otherwise make the game stutter for a moment when the overwatch looks.
   addEventListener('load', () => {
-    if (inspected || inspecting) return;
+    if (trial || inspected || inspecting) return;
     warmupTimer = setTimeout(() => requestAnimationFrame(() => {
       const canvas = document.querySelector('canvas');
       if (!canvas?.width) return;
       createImageBitmap(canvas, { resizeWidth: 4, resizeHeight: 4 })
         .then(bitmap => {
-          const practice = new OffscreenCanvas(4, 4);
-          practice.getContext('2d').drawImage(bitmap, 0, 0);
+          const practice = document.createElement('canvas');
+          practice.width = practice.height = 4;
+          const pg = practice.getContext('2d', { willReadFrequently: true });
+          pg.drawImage(bitmap, 0, 0);
           bitmap.close();
-          practice.getContext('2d').getImageData(0, 0, 1, 1);
-          return practice.convertToBlob({ type: 'image/jpeg' });
+          pg.getImageData(0, 0, 1, 1);
+          practice.toDataURL('image/jpeg', 0.75);
         })
         .catch(() => {});
     }), 800);

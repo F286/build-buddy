@@ -583,8 +583,10 @@ function pageError(message) {
   // Crashed right after being handed the kid's progress? Maybe the old values don't suit the
   // new version: start this version fresh instead (no fix needed yet).
   if (state.restoredAt && Date.now() - state.restoredAt < 5000) {
+    state.restoredAt = 0;
+    const crashedHtml = state.html;
     console.warn('crashed with restored progress, starting fresh:', message);
-    showPage(state.html);
+    swapPage(crashedHtml, { continues: false, guard: () => state.html === crashedHtml && !state.timeUp });
     return;
   }
   if (!state.pageErrors.includes(message) && state.pageErrors.length < 20) state.pageErrors.push(message);
@@ -1278,15 +1280,20 @@ async function timeIsUp() {
   // Put the creation away so it really stops, remembering the kid's progress for when it's back.
   const fresh = state.html ? await askPage('keep?', 300) : null;
   state.resumeKeep = fresh?.keep ?? (state.kept?.projectId === state.project?.id ? state.kept.keep : null);
-  expectLoad = true;
-  frame.srcdoc = '';
+  tellPage({ type: 'mute' });
+  $('#timeUp').hidden = false;
+  document.body.classList.add('time-is-up');
   // (The emptied stage would keep the keys: Ctrl+Shift+P and the space bar come back to the app.)
   frame.blur();
   window.focus();
-  $('#timeUp').hidden = false;
-  document.body.classList.add('time-is-up');
   sfx.timeUp();
   fallAsleep();
+  // Wait for any finger on the creation to lift before emptying the frame, so time running out
+  // mid-drag never jams the tablet's touch handling (leaving the grown-up panel untappable).
+  await fingersOff();
+  if (!state.timeUp) return;
+  expectLoad = true;
+  frame.srcdoc = '';
 }
 
 // Sparky gets sleepy in the last minute - heavy eyelids, a yawn or two, nodding off at the very
@@ -1818,8 +1825,22 @@ onPress($('#newBtn'), () => {
   // newPending so a follow-up request never races the cancellation or lands in the old project.)
   const oldStop = state.busy ? state.buildStop : null;
   if (state.busy) leaveBuild();
+  else state.buildEpoch++;
+  const epoch = state.buildEpoch;
   state.sketch = null;
-  showPage('');
+  // Clear visually right away; if another hand is still resting on the stage, wait for it to lift
+  // before emptying the frame so Android WebView touch handling never jams.
+  if (fingersQuiet()) {
+    showPage('');
+  } else {
+    state.html = '';
+    state.kept = null;
+    tellPage({ type: 'mute' });
+    $('#welcome').hidden = false;
+    fingersOff().then(() => {
+      if (epoch === state.buildEpoch && !state.html && !state.timeUp) showPage('');
+    });
+  }
   sfx.tada();
   say(line('freshPage'));
   newPending = (async () => {
@@ -1854,6 +1875,7 @@ async function openGallery() {
     say(line('nothingYet'));
     return;
   }
+  let opening = false;
   for (const p of projects) {
     const card = document.createElement('button');
     card.className = `card${p.id === current ? ' current' : ''}`;
@@ -1864,14 +1886,20 @@ async function openGallery() {
     // (On a touch screen, opened on a tap rather than the moment a finger lands, so a finger
     // can scroll the gallery without opening whatever it started on.)
     (TOUCH_ONLY ? (el, fn) => el.addEventListener('click', fn) : onPress)(card, async () => {
-      hush();
-      const r = await api('/api/open', { id: p.id });
-      if (!r.project) return;
-      state.project = r.project;
-      closeOverlays();
-      showPage(r.html);
-      sfx.tada();
-      say(`Here's your ${p.title}!`);
+      if (opening) return;
+      opening = true;
+      try {
+        hush();
+        const r = await api('/api/open', { id: p.id });
+        if (!r.project) return;
+        state.project = r.project;
+        closeOverlays();
+        showPage(r.html);
+        sfx.tada();
+        say(`Here's your ${p.title}!`);
+      } finally {
+        opening = false;
+      }
     });
     grid.append(card);
   }

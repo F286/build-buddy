@@ -48,15 +48,24 @@ function readBody(req, limit = 8 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let done = false;
+    const finish = (err, val) => {
+      if (done) return;
+      done = true;
+      err ? reject(err) : resolve(val);
+    };
     req.on('data', c => {
       size += c.length;
       if (size > limit) {
-        reject(new Error('too large'));
+        finish(new Error('too large'));
         req.destroy();
       } else chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
+    req.on('end', () => finish(null, Buffer.concat(chunks)));
+    req.on('error', err => finish(err));
+    req.on('close', () => {
+      if (!req.complete) finish(new Error('aborted'));
+    });
   });
 }
 
@@ -311,7 +320,14 @@ const routes = {
     const q = url.searchParams;
     const gone = new AbortController(); // (the page dropped it: the kid kept talking)
     res.on('close', () => res.writableEnded || gone.abort());
-    const { text, alt = '' } = await speech.transcribe(await readBody(req), { context: speechContext(), talkMs: Number(q.get('speech')), signal: gone.signal });
+    let body;
+    try {
+      body = await readBody(req);
+    } catch (err) {
+      if (gone.signal.aborted) return { text: '' };
+      throw err;
+    }
+    const { text, alt = '' } = await speech.transcribe(body, { context: speechContext(), talkMs: Number(q.get('speech')), signal: gone.signal });
     if (gone.signal.aborted) return { text: '' };
     const muted = !text && micMuted();
     ai.log(`HEAR ${(q.get('ms') / 1000).toFixed(1)}s peak=${q.get('peak')}${q.get('floor') ? ` floor=${q.get('floor')}` : ''} talk=${q.get('speech')}ms → ${JSON.stringify(text)}${alt ? ` / ${JSON.stringify(alt)}` : ''}${muted ? ' (MIC MUTED)' : ''} (${Date.now() - t0}ms)`);
@@ -608,6 +624,7 @@ function shutdown() {
   agents.stop();
   solo.stop();
   team.stopPrograms();
+  speech.stop();
   server.close();
   setTimeout(() => process.exit(0), 300);
 }

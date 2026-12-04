@@ -4,7 +4,8 @@ import { config, choppyBelow, perfNote, buildNote, deviceNote } from './config.m
 import { run, giveUp, carryOn, isQuitting } from './bins.mjs';
 import { kitCode } from './kit.mjs';
 import { voiceSystem } from './team.mjs';
-import { buddyIntro } from './ai.mjs';
+import { buddyIntro, warmAgy } from './ai.mjs';
+import * as speech from './speech.mjs';
 
 test('perfNote includes per-frame draw breakdown and tablet-specific 60fps guidance only below 56 fps', () => {
   const prev = config().touchOnly;
@@ -20,6 +21,12 @@ test('perfNote includes per-frame draw breakdown and tablet-specific 60fps guida
     assert.match(slow, /below 60 fps/);
     assert.match(slow, /offscreen canvases\/sprites/);
     assert.match(slow, /Do NOT just shrink canvas resolution/);
+
+    const slow3d = perfNote({ fps: 42, draw: '~65 WebGL draws/frame (2 shadow/FBO passes)' });
+    assert.match(slow3d, /Drawing: ~65 WebGL draws\/frame \(2 shadow\/FBO passes\)/);
+    assert.match(slow3d, /renderer\.shadowMap/);
+    assert.match(slow3d, /InstancedMesh/);
+    assert.doesNotMatch(slow3d, /setLineDash/);
 
     // Desktop threshold stays at 30 fps
     config().touchOnly = false;
@@ -40,6 +47,7 @@ test('buildNote includes tablet GPU rules while deviceNote stays concise for voi
     config().touchOnly = true;
     assert.match(buildNote(), /setLineDash/);
     assert.match(buildNote(), /clip\(\)/);
+    assert.match(buildNote(), /InstancedMesh/);
     assert.doesNotMatch(deviceNote(), /setLineDash/);
   } finally {
     config().touchOnly = prev;
@@ -62,9 +70,24 @@ test('giveUp cancels in-flight build runs without killing or blocking speech run
   assert.equal(isQuitting(), false);
 });
 
-test('3D kit updates renderer pixelRatio inside resize handler for adaptive sharpness', () => {
+test('3D kit updates renderer pixelRatio inside resize handler and releases lost pointer capture', () => {
   const code = kitCode('3d');
   assert.match(code, /const kitFit = \(\) => \{[^}]*renderer\.setPixelRatio\(Math\.min\(devicePixelRatio, 1\.5\)\)/);
+  assert.match(code, /lostpointercapture/);
+});
+
+test('speech.stop is exported and warmAgy returns 0 when team.warm is false without warmVoice', () => {
+  assert.equal(typeof speech.stop, 'function');
+  const prevWarm = config().team.warm;
+  const prevWarmVoice = config().team.warmVoice;
+  try {
+    config().team.warm = false;
+    config().team.warmVoice = false;
+    assert.deepEqual(warmAgy(), { warm: 0 });
+  } finally {
+    config().team.warm = prevWarm;
+    config().team.warmVoice = prevWarmVoice;
+  }
 });
 
 test('voiceSystem and buddyIntro include toddler speech-to-text decoding examples', () => {

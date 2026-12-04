@@ -444,6 +444,10 @@ export function stopAgy() {
 export function warmAgy() {
   const c = config();
   if (leadBrain() !== 'agy') return { warm: 0 };
+  if (c.team?.warm === false) {
+    if (!c.team?.warmVoice || !c.agy.voiceModel || isBusy()) return { warm: 0 };
+    return { warm: keepAgyWarm({ [c.agy.voiceModel]: 1 }, c.speech?.resident ? 60_000 : AGY_WARM_MS) };
+  }
   // (The builder, and the voice if there is one.)
   return { warm: keepAgyWarm({ [c.agy.model || '']: 1, ...(c.agy.voiceModel ? { [c.agy.voiceModel]: (c.agy.voiceModel === (c.agy.model || '') ? 2 : 1) } : {}) }) };
 }
@@ -553,7 +557,7 @@ export function askAgy(model, content, { onText = () => {}, timeoutSec = 120, st
 // While agy builds the classic way, a quick model (agy.voiceModel, Gemini Flash: about 2 s to its
 // first word, where the builder takes 5 to 10) says the first line out loud, as team mode's voice
 // does - with the same instructions. sayNow(line) gets it the moment it's written.
-export function agyVoice({ history, text, alt, title, wantDone = false }, sayNow) {
+export function agyVoice({ history, text, alt, title, wantDone = false }, sayNow, { signal } = {}) {
   const voiceModel = config().agy.voiceModel;
   if (!voiceModel) return Promise.resolve({ say: '', done: '' });
   let said = '';
@@ -561,6 +565,7 @@ export function agyVoice({ history, text, alt, title, wantDone = false }, sayNow
   const content = `${team.voiceSystem()}${deviceNote()}${extra}\n\nDo not use any tools, run any commands or touch any files - just answer with ${wantDone ? 'those two lines' : 'the one line'}.\n\n---\n\n${team.voicePrompt({ history, text, alt, title })}`;
   return askAgy(voiceModel, content, {
     timeoutSec: 60,
+    signal,
     onText: chunk => {
       said += chunk;
       const m = said.match(/^[ \t>*_]*SAY:[*_]*\s*(.+)\n/m);

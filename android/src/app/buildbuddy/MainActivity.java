@@ -67,6 +67,8 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean showingPage = false;
     private boolean loadAfterAsking = false;
+    private boolean resumed = false;
+    private boolean reloadOnResume = false;
     private final Runnable retry = () -> { if (showingPage && web != null) web.loadUrl(pageUrl()); };
 
     // The page's own scripts can't tell it runs on a tablet; this adds the few tablet touches.
@@ -362,7 +364,9 @@ public class MainActivity extends Activity {
                         pageGen++;
                         web = null;
                         try { view.destroy(); } catch (Exception ignored) {}
-                        ui.postDelayed(() -> { if (showingPage) showPage(); }, 500);
+                        // Never recreate the WebView (and open the mic) while the app is in the background.
+                        if (resumed) ui.postDelayed(() -> { if (showingPage && resumed) showPage(); }, 500);
+                        else reloadOnResume = true;
                     }
                     return true;
                 }
@@ -445,7 +449,7 @@ public class MainActivity extends Activity {
             "background:linear-gradient(135deg,#bfe3ff,#e2ccff);font-family:sans-serif;color:#334;text-align:center'>" +
             "<div><div style='font-size:96px'>&#129302;&#128164;</div><h1 style='font-size:40px'>Waking up Build Buddy&hellip;</h1>" +
             (onTablet() ? "" : "<p style='font-size:20px;opacity:.7'>Grown-ups: start Build Buddy on the computer with <b>./start.sh --tablets</b>.<br>" +
-            "Tap the top-right corner 5 times to check the computer's address and key.</p>") + "</div></body></html>";
+            "Tap the top-right corner 10 times to check the computer's address and key.</p>") + "</div></body></html>";
         web.loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null);
         web.evaluateJavascript(TABLET_JS, null);
         ui.removeCallbacks(retry);
@@ -514,17 +518,21 @@ public class MainActivity extends Activity {
         // more natural than Piper and instant. The page calls speak(); when the line is over this
         // calls the page's window.bbSaid(id).
         @JavascriptInterface public void speak(String id, String text, String voice, float rate, float pitch) {
-            ui.post(() -> withVoice(() -> {
-                if (voice != null && !voice.isEmpty()) {
-                    for (android.speech.tts.Voice v : voices()) if (v.getName().equals(voice)) { tts.setVoice(v); break; }
-                }
-                tts.setSpeechRate(rate > 0 ? rate : 1f);
-                tts.setPitch(pitch > 0 ? pitch : 1f);
-                if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) said(id);
-            }, () -> said(id)));
+            ui.post(() -> {
+                final int gen = ttsGen;
+                withVoice(() -> {
+                    if (gen != ttsGen) return;
+                    if (voice != null && !voice.isEmpty()) {
+                        for (android.speech.tts.Voice v : voices()) if (v.getName().equals(voice)) { tts.setVoice(v); break; }
+                    }
+                    tts.setSpeechRate(rate > 0 ? rate : 1f);
+                    tts.setPitch(pitch > 0 ? pitch : 1f);
+                    if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) said(id);
+                }, () -> { if (gen == ttsGen) said(id); });
+            });
         }
         @JavascriptInterface public void touched() { lastHeard = android.os.SystemClock.uptimeMillis(); armed = true; }
-        @JavascriptInterface public void hush() { ui.post(() -> { if (tts != null) tts.stop(); }); }
+        @JavascriptInterface public void hush() { ui.post(() -> { ttsGen++; if (tts != null) tts.stop(); }); }
         // English voices, as "name|locale|quality" lines, best first, for the grown-up panel.
         @JavascriptInterface public String voiceList() {
             java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
@@ -545,6 +553,7 @@ public class MainActivity extends Activity {
 
     private android.speech.tts.TextToSpeech tts;
     private boolean ttsReady = false;
+    private int ttsGen = 0;
     private final java.util.List<Runnable[]> ttsWaiting = new java.util.ArrayList<>();
 
     private java.util.Set<android.speech.tts.Voice> voices() {
@@ -880,6 +889,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
         unheard = 0;
         pageGen++;
         if (web != null) {
@@ -893,7 +903,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         ui.postDelayed(this::pickUpGeminiCode, 300);
+        if (reloadOnResume) {
+            reloadOnResume = false;
+            if (showingPage) { showPage(); return; }
+        }
         if (web != null) {
             web.onResume();
             web.evaluateJavascript("window.bbAway && bbAway(false)", null);

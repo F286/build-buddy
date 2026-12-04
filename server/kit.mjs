@@ -144,6 +144,7 @@ function run(parts) {
   };
   addEventListener('pointerup', letGo);
   addEventListener('pointercancel', letGo);
+  canvas.addEventListener('lostpointercapture', letGo);
   let last = performance.now(), t = 0;
   const frame = now => {
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));

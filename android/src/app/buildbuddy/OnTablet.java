@@ -450,7 +450,7 @@ class OnTablet {
 
     private void rotateLog() {
         if (log.length() > 2_000_000) {
-            File old = new File(rt, "server.log.1");
+            File old = new File(ctx.getFilesDir(), "server.log.1");
             old.delete();
             log.renameTo(old);
         }

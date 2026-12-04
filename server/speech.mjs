@@ -133,6 +133,8 @@ export function warmUp() {
   }
 }
 
+export const stop = () => resident.stop();
+
 const piperOpts = bin => ({ bin, voice: resolvePath(config().piper.voice), lengthScale: config().piper.lengthScale, speaker: config().piper.speaker ?? null });
 
 async function transcribeParakeet(wav, p, signal) {
