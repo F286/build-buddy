@@ -365,7 +365,11 @@ public class MainActivity extends Activity {
                         web = null;
                         try { view.destroy(); } catch (Exception ignored) {}
                         // Never recreate the WebView (and open the mic) while the app is in the background.
-                        if (resumed) ui.postDelayed(() -> { if (showingPage && resumed) showPage(); }, 500);
+                        if (resumed) ui.postDelayed(() -> {
+                            if (!showingPage || web != null) return;
+                            if (resumed) showPage();
+                            else reloadOnResume = true;
+                        }, 500);
                         else reloadOnResume = true;
                     }
                     return true;
@@ -905,7 +909,7 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         ui.postDelayed(this::pickUpGeminiCode, 300);
-        if (reloadOnResume) {
+        if (reloadOnResume || (showingPage && web == null && !starting)) {
             reloadOnResume = false;
             if (showingPage) { showPage(); return; }
         }

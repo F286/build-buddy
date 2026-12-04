@@ -176,8 +176,8 @@
     return { url, blank: px.every((v, i) => v === px[i % 4]) };
   }
 
-  // Briefly watch 2D/WebGL draw calls during inspect() only (zero overhead during normal play),
-  // so polishers see what makes a slow creation heavy instead of guessing.
+  // Briefly watch 2D/WebGL draw calls during the tail of inspect() only (zero overhead during
+  // normal play AND zero observer overhead during FPS counting), so polishers see the real cause.
   function startDrawProbe() {
     const c = { fill: 0, stroke: 0, dashed: 0, rect: 0, img: 0, text: 0, clip: 0, grad: 0, shadow: 0, filter: 0, gl: 0, fbo: 0 };
     const restore = [];
@@ -185,9 +185,9 @@
     const patch = (proto, name, fn) => {
       if (!proto || typeof proto[name] !== 'function') return;
       const orig = proto[name];
-      const wrapped = function (...a) {
-        if (!restored) fn.apply(this, a);
-        return orig.apply(this, a);
+      const wrapped = function () {
+        if (!restored) fn.apply(this, arguments);
+        return orig.apply(this, arguments);
       };
       proto[name] = wrapped;
       restore.push(() => {
@@ -258,20 +258,26 @@
     if (inspecting) return inspecting;
     inspected = true;
     clearTimeout(warmupTimer);
-    let frames = 0;
+    let fpsFrames = 0;
+    let fpsElapsed = 0;
+    let probeFrames = 0;
+    let finishProbe = null;
+    let wasHidden = document.hidden;
+    const onVis = () => { if (document.hidden) wasHidden = true; };
+    document.addEventListener('visibilitychange', onVis);
     const t0 = performance.now();
-    const finishProbe = startDrawProbe();
     inspecting = new Promise(done => {
       let settled = false;
       const finish = (now, timedOut = false) => {
         if (settled) return;
         settled = true;
         clearTimeout(safety);
-        const draw = finishProbe(frames);
-        const elapsed = Math.max(1, now - t0);
+        document.removeEventListener('visibilitychange', onVis);
+        const draw = finishProbe ? finishProbe(probeFrames) : '';
+        const measuredMs = fpsElapsed || Math.max(1, now - t0);
         const canvas = [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0];
         const out = {
-          fps: !timedOut && frames && !document.hidden ? Math.round((frames * 1000) / elapsed) : null,
+          fps: !timedOut && fpsFrames && !wasHidden && !document.hidden ? Math.round((fpsFrames * 1000) / measuredMs) : null,
           idleSec: Math.round((now - lastInput) / 1000),
           errors: errors.slice(),
           keep: copy(kept),
@@ -280,7 +286,8 @@
           canvas: canvas ? `${canvas.width}x${canvas.height}` : '',
           ...(draw && { draw }),
         };
-        Promise.race([snapshot(), new Promise(r => setTimeout(r, 2000))])
+        if (document.hidden) return done(out);
+        Promise.race([snapshot(), new Promise(r => setTimeout(r, timedOut ? 1000 : 2000))])
           .then(shot => {
             if (!shot) return;
             out.screenshot = shot.url;
@@ -291,10 +298,19 @@
       };
       // Ensure prototype wrappers are always restored even if rAF pauses (e.g. tab hidden).
       const safety = setTimeout(() => finish(performance.now(), true), 2500);
+      // Measure FPS first for 750 ms with zero prototype wrappers, then probe draws for ~250 ms.
       const tick = now => {
         if (settled) return;
-        frames++;
-        if (now - t0 < 1000) return requestAnimationFrame(tick);
+        if (!finishProbe) {
+          fpsFrames++;
+          if (now - t0 >= 750) {
+            fpsElapsed = Math.max(1, now - t0);
+            finishProbe = startDrawProbe();
+          }
+          return requestAnimationFrame(tick);
+        }
+        probeFrames++;
+        if (now - t0 < 1000 || probeFrames < 4) return requestAnimationFrame(tick);
         finish(now, false);
       };
       requestAnimationFrame(tick);

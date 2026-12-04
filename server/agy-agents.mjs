@@ -459,7 +459,15 @@ export function warm() {
   try {
     const s = sessionFor(store.currentProject().id, { renew: true });
     // (Its helpers too: while the kid waits, they start on each job the moment it's written.)
-    return { warm: (s === before ? 0 : 1) + spareFor(s) + (config().team?.warm === false ? 0 : (onAgy() ? 0 : warmVoice()) + keepHelpersWarm()) };
+    const c = config();
+    let extra = 0;
+    if (c.team?.warm !== false) extra = (onAgy() ? 0 : warmVoice()) + keepHelpersWarm();
+    else if (c.team?.warmVoice && !isBusy()) {
+      extra = onAgy()
+        ? (c.agy?.voiceModel ? keepAgyWarm({ [c.agy.voiceModel]: 1 }, c.speech?.resident ? 60_000 : 180_000) : 0)
+        : warmVoice();
+    }
+    return { warm: (s === before ? 0 : 1) + spareFor(s) + extra };
   } catch {
     return { warm: 0 };
   }
@@ -1038,7 +1046,7 @@ export async function build({ page, history, text, alt, fix, title = '', look = 
           wakeLeadHedge = resolve;
           setTimeout(resolve, 6500);
         }).then(() => {
-          if (firstAt != null || winIdx != null || signal.aborted) throw new Error('not needed');
+          if (firstAt != null || winIdx != null || config().team?.hedge === false || signal.aborted) throw new Error('not needed');
           const hedgeSession = new AgySession(p.id, { system: leadSystem(), model: lead().model, label: 'agents' });
           allLeads[1] = hedgeSession;
           return askLead(hedgeSession, 1);
@@ -1141,6 +1149,7 @@ export async function build({ page, history, text, alt, fix, title = '', look = 
 
   if (!html || html === page) {
     over = true;
+    stopAll.abort();
     // It only talked (or changed nothing): the files stay as they were. Only its own SAY means
     // there was nothing to build - otherwise the classic way builds it.
     if (page) sync(s, page);
@@ -1175,6 +1184,7 @@ export async function build({ page, history, text, alt, fix, title = '', look = 
     mine = false;
   }
   over = true;
+  stopAll.abort();
 
   // The page as files (its passes work on them), put together again exactly as it's shown.
   const built = keepAsFiles(s.dir, html);

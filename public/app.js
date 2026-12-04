@@ -167,6 +167,11 @@ const LINES = {
   ],
 };
 const line = key => pick(LINES[key]);
+const normSpeech = t => (t || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+// Ignore an exact match to Sparky's own stock phrases (can bleed in from a sibling's tablet nearby).
+const BUDDY_ECHOES = new Set(
+  Object.values(LINES).flat().flatMap(t => [t, t.replace(/\bthe space bar\b/g, 'the microphone button')]).map(normSpeech),
+);
 
 const voice = { queue: [], current: null, hideTimer: null, preparing: Promise.resolve(), said: 0, waiting: null, speaking: false, stoppedAt: 0 };
 // Tell the microphone worklet when Sparky is talking so its own voice never enters the preroll.
@@ -429,7 +434,11 @@ const sharpness = (() => {
   };
 })();
 
+let pageGen = 0;
+let restartingFresh = false;
 function showPage(html, { restore = null } = {}) {
+  pageGen++;
+  restartingFresh = false;
   state.html = html || '';
   state.pageErrors = [];
   state.loadedAt = Date.now();
@@ -578,15 +587,17 @@ addEventListener('message', e => {
 // When a page crashes, quietly ask the AI to fix it (at most twice in a row).
 let fixTimer = null;
 function pageError(message) {
+  if (!state.html || restartingFresh) return;
   if (/ResizeObserver|^Script error/i.test(message)) return;
   if (state.sketch) return; // a first look, about to be replaced: nothing to fix
   // Crashed right after being handed the kid's progress? Maybe the old values don't suit the
   // new version: start this version fresh instead (no fix needed yet).
   if (state.restoredAt && Date.now() - state.restoredAt < 5000) {
     state.restoredAt = 0;
+    restartingFresh = true;
     const crashedHtml = state.html;
     console.warn('crashed with restored progress, starting fresh:', message);
-    swapPage(crashedHtml, { continues: false, guard: () => state.html === crashedHtml && !state.timeUp });
+    swapPage(crashedHtml, { continues: false, guard: () => state.html === crashedHtml && !state.timeUp }).finally(() => (restartingFresh = false));
     return;
   }
   if (!state.pageErrors.includes(message) && state.pageErrors.length < 20) state.pageErrors.push(message);
@@ -700,6 +711,7 @@ async function showSketch(html) {
 // next request behind it so it never hits 409 busy or lands in the old project.
 function leaveBuild() {
   state.buildEpoch++;
+  state.repairStop?.abort();
   state.building = ''; // (asking for it again isn't a repeat any more)
   state.queue = [];
   showNext();
@@ -796,8 +808,9 @@ async function build(body) {
   // Try the team's page out of sight before it's shown, and if it crashes, have it repaired first,
   // so the kid never sees a page that crashes (a first look, if one is up, stays meanwhile).
   state.fixing = false; // the server counted the fix's time back up to here; trying it is play time
+  const builtProjectId = state.project?.id;
   if (left()) result = null; // (it's saved with its own creation; this page has moved on)
-  if (result?.html && /^claude (team|solo|agents)$/.test(result.backend)) result = await repairFirst(result);
+  if (result?.html && /^claude (team|solo|agents)$/.test(result.backend)) result = await repairFirst(result, { projectId: builtProjectId, left });
   clearTimeout(filler);
   if (!left()) stopBlocks();
   micBtn.classList.remove('thinking');
@@ -868,27 +881,39 @@ async function build(body) {
 // The kid never sees a page that crashes: the repair is tried out of sight too, and only taken
 // if it runs. If the page only crashes with the kid's progress, the repair makes it carry on from
 // there; if that doesn't work out, it starts fresh when shown (see pageError).
-async function repairFirst(result) {
-  const keep = result.continues && state.kept?.projectId === state.project?.id ? state.kept.keep : null;
+async function repairFirst(result, { projectId, left = () => false } = {}) {
+  const keep = result.continues && state.kept?.projectId === projectId ? state.kept.keep : null;
   let errors = await tryPage(result.html, keep, 1500);
+  if (left()) return result;
   let withKeep = false;
   if (errors.length && keep) {
     const fresh = await tryPage(result.html, null, 1500);
+    if (left()) return result;
     if (fresh.length) errors = fresh;
     else withKeep = true;
   }
   errors = [...new Set(errors)];
-  if (!errors.length) return result;
+  if (!errors.length || left()) return result;
   console.warn(`the new version crashed when tried${withKeep ? ' with the kid\'s progress' : ''}, repairing it first:`, errors[0]);
   $('#buildingLabel').textContent = `${state.config.buddyName || 'Sparky'} is fixing a wobbly bit`;
+  const stop = new AbortController();
+  state.repairStop = stop;
   try {
     // Not for long: after 30 s it's shown as it is, and the usual crash fixing takes over.
-    const r = await Promise.race([api('/api/repair', { version: result.version, errors: errors.slice(0, 5).join('\n'), keep: withKeep ? keep : undefined }), sleep(30000).then(() => ({}))]);
-    if (!r.html || (await tryPage(r.html, withKeep ? keep : null, 1500)).length) return result;
-    const took = await api('/api/repair', { version: result.version, accept: true });
+    const req = fetch('/api/repair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-kidbuild': '1' },
+      body: JSON.stringify({ projectId, version: result.version, errors: errors.slice(0, 5).join('\n'), keep: withKeep ? keep : undefined }),
+      signal: stop.signal,
+    }).then(r => r.json());
+    const r = await Promise.race([req, sleep(30000).then(() => ({}))]);
+    if (left() || !r.html || (await tryPage(r.html, withKeep ? keep : null, 1500)).length || left()) return result;
+    const took = await api('/api/repair', { projectId, version: result.version, accept: true });
     return took.version ? { ...result, html: r.html, version: took.version } : result;
   } catch {
     return result;
+  } finally {
+    if (state.repairStop === stop) state.repairStop = null;
   }
 }
 
@@ -1108,9 +1133,9 @@ async function checkTeamBuild(projectId, version, { solo = false } = {}) {
     for (const polish of [false, ...Array((state.config.polishPasses ?? 1) + (solo ? 3 : 0)).fill(true)]) {
       // Let it start up, finish the tada animation, and warm up screenshots before measuring fps.
       await sleep(2500);
-      // Something being built meanwhile (a crash fix, or what the kid said next), or screen hidden: wait for it.
-      while ((state.busy || document.hidden) && run === checkRun) await sleep(1000);
-      if (run !== checkRun || state.project?.id !== projectId) return;
+      // Something being built meanwhile, screen hidden, or mic/Parakeet active (4 CPU cores busy): wait for calm.
+      while ((state.busy || document.hidden || mic.recording || mic.transcribing) && run === checkRun && !state.timeUp) await sleep(1000);
+      if (run !== checkRun || state.timeUp || state.project?.id !== projectId) return;
       if (!polish && !(state.project?.version >= version)) return;
       const v = state.project.version;
       const { screenshot, ...report } = (await askPage('inspect?', 4000))?.report || {};
@@ -1279,6 +1304,7 @@ async function timeIsUp() {
   $('#typeBox').hidden = true;
   // Put the creation away so it really stops, remembering the kid's progress for when it's back.
   const fresh = state.html ? await askPage('keep?', 300) : null;
+  if (!state.timeUp) return; // (a grown-up added more time during the 300 ms keep? ask)
   state.resumeKeep = fresh?.keep ?? (state.kept?.projectId === state.project?.id ? state.kept.keep : null);
   tellPage({ type: 'mute' });
   $('#timeUp').hidden = false;
@@ -1653,9 +1679,10 @@ async function stopListening() {
     sfx.oops();
     return say(line('muted'));
   }
-  if (timer.overtime && !heardIt.text && !lastAskOpen()) return; // no "say that again" when there's no asking again
+  const echo = BUDDY_ECHOES.has(normSpeech(heardIt.text));
+  if (timer.overtime && (!heardIt.text || echo) && !lastAskOpen()) return; // no "say that again" when there's no asking again
   if (heardIt.silent) return say(line('silence'));
-  if (!heardIt.text) return say(line('unclear'));
+  if (!heardIt.text || echo) return say(line('unclear'));
   heard(heardIt.text, heardIt.alt);
 }
 
@@ -1663,16 +1690,21 @@ async function stopListening() {
 async function toWords(chunks, { heldMs, peak, quietTalkChunks, speechMs, early }) {
   // Nothing but quiet (or an accidental <350 ms double-tap bump whose finger thump alone hit peak=1):
   // don't send it (speech engines invent stray words from silence or a tap thump).
-  if ((heldMs < 350 && speechMs < 150) || (speechMs < 100 && quietTalkChunks < 3)) {
+  const quietDesktop = !TOUCH_ONLY && peak >= 0.05;
+  if ((heldMs < 350 && speechMs < 150) || (speechMs < 100 && quietTalkChunks < 3 && !quietDesktop)) {
     const { muted } = await api('/api/mic').catch(() => ({}));
     return muted ? { muted: true } : { silent: true };
   }
 
   mood('thinking');
   micBtn.classList.add('thinking');
-  if (early?.speechMs === speechMs) {
+  // Real follow-up speech already drops `early` via dropEarly() (stirring >= 2); allow a lone
+  // finger-lift click (<= 60 ms) during the 400 ms release tail without discarding a valid early decode.
+  if (early && speechMs - early.speechMs <= 60) {
     const w = await early.words;
     if (!w.failed) return w; // (else listen to all of it, as usual)
+  } else {
+    early?.stop.abort();
   }
   return wordsOf(chunks, { heldMs, peak, speechMs });
 }
@@ -1826,19 +1858,23 @@ onPress($('#newBtn'), () => {
   const oldStop = state.busy ? state.buildStop : null;
   if (state.busy) leaveBuild();
   else state.buildEpoch++;
-  const epoch = state.buildEpoch;
   state.sketch = null;
   // Clear visually right away; if another hand is still resting on the stage, wait for it to lift
   // before emptying the frame so Android WebView touch handling never jams.
   if (fingersQuiet()) {
     showPage('');
   } else {
+    const gen = pageGen;
     state.html = '';
     state.kept = null;
     tellPage({ type: 'mute' });
     $('#welcome').hidden = false;
     fingersOff().then(() => {
-      if (epoch === state.buildEpoch && !state.html && !state.timeUp) showPage('');
+      if (gen === pageGen && !state.html && !state.sketch && !state.timeUp) {
+        expectLoad = true;
+        frame.srcdoc = '';
+        fingers = 0;
+      }
     });
   }
   sfx.tada();
@@ -1849,8 +1885,8 @@ onPress($('#newBtn'), () => {
       if (r.project) state.project = r.project;
       // Fallback abort if the old fetch stream is still open after /api/new finished.
       oldStop?.abort();
-      // Give the old build() microtask a brief turn to unwind and clear state.busy before heard() runs.
-      for (let i = 0; state.busy && i < 20; i++) await sleep(25);
+      // Give the old build() / tryPage() microtask time to unwind and clear state.busy before heard() runs.
+      for (let i = 0; state.busy && i < 80; i++) await sleep(25);
     } finally {
       startingNew = false;
     }

@@ -123,7 +123,7 @@ export function buddyIntro() {
   const who = `a ${c.kidAge}-year-old${c.kidName ? ` named ${c.kidName}` : ''}`;
   return `You are ${c.buddyName}, a cheerful robot building buddy for ${who}. The kid talks to you out loud, and you build what they ask for on a big full-screen web page as a little world that works - creatures, places, machines, toys, instruments, weather, stories and little games: anything they can imagine, alive and ready to poke. This is how they learn to build with AI: they describe an idea, see it, and make it better one small step at a time. The ideas must always be theirs: you build what they ask for, but you never tell them what to build.
 
-Their words come through speech-to-text, so they are sometimes misheard, especially with a little kid's speech ("a rice car" is "a race car", "walket" or "walk kit" is "rocket", "cloudwash" is "car wash", "die no sore" or "dinner store" is "dinosaur", "C or V" is "CR-V"). Guess the most likely meaning from context. Kids ramble, too - pick out what they want.`;
+Their words come through speech-to-text, so they are sometimes misheard, especially with a little kid's speech ("a rice car" is "a race car", "cards" or "core" is "cars"/"car", "walket" or "walk kit" is "rocket", "long pad" is "launch pad", "cloudwash" is "car wash", "die no sore" or "dinner store" is "dinosaur", "sieve it"/"seven" is "Civic", "C or V" is "CR-V"). Guess the most likely meaning from context. Kids ramble, too - pick out what they want. When a kid corrects a mistake ("I didn't want cards, I wanted cars", "I didn't say hug, I said carry"), ALWAYS update or rebuild the creation right away instead of only answering in words.`;
 }
 
 export function talkingRules() {
@@ -1019,18 +1019,20 @@ async function buildIt({ text, alt, fix, last = false, peeks = false }, emit) {
       // With agy first, a quick voice answers out loud while agy builds (whichever line comes first
       // is said: the builder's own SAY isn't said twice).
       let over = false;
+      const voiceStop = new AbortController();
       const voiced = !fix && leadBrain() === 'agy' && !skip && !state.said; // (not again after the agent way's own voice)
       if (voiced) {
         agyVoice({ history, text, alt, title: titleBefore }, line => {
           if (over || state.said) return;
           state.said = line;
           emit({ type: 'say', text: line });
-        }).catch(err => log(`agy voice failed: ${err.message.replace(/\s+/g, ' ').slice(0, 160)}`));
+        }, { signal: voiceStop.signal }).catch(err => !voiceStop.signal.aborted && log(`agy voice failed: ${err.message.replace(/\s+/g, ' ').slice(0, 160)}`));
       }
       try {
         r = await classic({ page, history, text, alt, fix }, emit, state, skip);
       } finally {
         over = true;
+        voiceStop.abort();
       }
       // (If agy only talked - it asked what they meant, or answered a question - that's said too.)
       if (voiced && state.said) r = { ...r, say: state.said, done: !r.html && !r.offFormat && r.say && !sameGist(r.say, state.said) ? [r.say, r.done].filter(Boolean).join(' ') : r.done };

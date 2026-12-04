@@ -285,7 +285,9 @@ const routes = {
   // and of how long they waited.)
   'POST /api/repair': async req => {
     const b = await readJson(req);
-    const ask = usage.lastAsk(store.currentProject().id);
+    const cur = store.currentProject();
+    if (b.projectId && b.projectId !== cur.id) return { skipped: 'stale' };
+    const ask = usage.lastAsk(cur.id);
     const started = Date.now();
     try {
       return await usage.during({ phase: ask?.phase || usage.PHASE_UNKNOWN, ask: ask?.id ?? null }, () => (builtSolo(b.version) ? solo.repair(b) : builtAgents(b.version) ? watch.whileAgents(() => agents.repair(b)) : team.repair(b)));
@@ -375,7 +377,7 @@ const routes = {
     if (activeBuild) {
       const leaving = activeBuild;
       leaving.stop('new page');
-      await Promise.race([leaving.done, new Promise(r => setTimeout(r, 2000))]);
+      await Promise.race([leaving.done, new Promise(r => setTimeout(r, 5000))]);
     }
     const prev = store.currentProject().id;
     const p = store.newProject({ fresh: ai.isBusy() });

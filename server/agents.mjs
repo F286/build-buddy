@@ -20,7 +20,7 @@ import { config, helperSpeed, fastIn, fastEver, buildNote, perfNote } from './co
 import * as store from './store.mjs';
 import { buddyIntro, talkingRules, worldRules, buildingRules, pickLook, parseReply, field, log, isBusy, WORK_DIR } from './ai.mjs';
 import { Session } from './solo.mjs';
-import { leadBrain } from './bins.mjs';
+import { leadBrain, isQuitting } from './bins.mjs';
 import { syntaxErrors, blankProblems, speakFirst, warmVoice, polishPasses as teamPolish } from './team.mjs';
 import * as agyAgents from './agy-agents.mjs';
 import * as crew from './crew.mjs';
@@ -540,7 +540,7 @@ async function settled(w) {
       await Promise.race([under.over, sleep(POLISHER_STOP_MS)]); // (ended, its pass is over at once)
     }
   }
-  for (let i = 0; (w.checking || w.repairing) && i < 100; i++) await sleep(100);
+  for (let i = 0; (w.checking || w.repairing) && !isQuitting() && i < 100; i++) await sleep(100);
 }
 
 // Its own changes were taken out of the files (a pass stopped or that didn't run, a repair that

@@ -351,11 +351,11 @@ export function perfNote(report) {
   const lines = [];
   if (r.draw) lines.push(`Drawing: ${r.draw}.`);
   if (r.fps != null && r.fps < choppyBelow()) {
-    const is3d = /\bWebGL\b/.test(r.draw || '');
+    const isWebGL = /\bWebGL\b/.test(r.draw || '');
     lines.push(
       touchOnly()
-        ? is3d
-          ? 'That is below 60 fps on this tablet. Use the Drawing counts above to fix the real cause: turn off renderer.shadowMap (use flat soft shadow discs on the ground instead), keep lights to at most 2 (hemisphere + directional), use MeshLambertMaterial/MeshToonMaterial with low-segment geometry, and batch repeated scenery/items with InstancedMesh - never take away what the look asked for.'
+        ? isWebGL
+          ? 'That is below 60 fps on this tablet. Use the Drawing counts above to fix the real cause: in 3D (Three.js), turn off renderer.shadowMap (use flat soft shadow discs on the ground instead), keep lights to at most 2, use MeshLambertMaterial/MeshToonMaterial with low-segment geometry, and batch repeated scenery/items with InstancedMesh; in 2D WebGL (Phaser), batch sprites/textures and reduce separate Graphics objects or per-frame redraws - never take away what the look asked for.'
           : 'That is below 60 fps on this tablet. Use the Drawing counts above to fix the real cause: bake static scenery, dashed outlines (setLineDash), clip() paths, and repeated character shapes onto offscreen canvases/sprites once and stamp with drawImage. Do NOT just shrink canvas resolution unless draw calls are already low - and never take away what the look asked for.'
         : 'If that feels slow, make each frame lighter (fewer separate draws, meshes, lights or shadow-casters, nothing made every frame) - never by taking away what the look asked for.',
     );

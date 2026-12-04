@@ -28,7 +28,7 @@ import { config, fastIn, fastEver, buildNote, perfNote } from './config.mjs';
 import * as store from './store.mjs';
 import { buddyIntro, talkingRules, worldRules, buildingRules, pickLook, parseReply, field, log, isBusy, WORK_DIR } from './ai.mjs';
 import { Session } from './solo.mjs';
-import { leadBrain } from './bins.mjs';
+import { leadBrain, isQuitting } from './bins.mjs';
 import { syntaxErrors, blankProblems, speakFirst, warmVoice, polishPasses as teamPolish, maxHelpers, askRole, keepRoleWarm } from './team.mjs';
 
 // On when the agent way is (agents.mjs enabled()) and its helpers are Build Buddy's own programs
@@ -312,7 +312,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // A pass still finishing (stopped for the kid): wait until it has put its files back.
 async function settled(w) {
-  for (let i = 0; (w.checking || w.repairing) && i < 100; i++) await sleep(100);
+  for (let i = 0; (w.checking || w.repairing) && !isQuitting() && i < 100; i++) await sleep(100);
 }
 
 // Its own changes were taken out of the files (a pass stopped or that didn't run, a repair that
@@ -351,7 +351,9 @@ export function warm() {
   }
 }
 
+let buildStop = null;
 export function stop() {
+  buildStop?.abort();
   work.stopPass?.(); // (a pass's helpers too)
   for (const answer of [...peeks.values()]) answer(null, true);
   session?.end();
@@ -1003,7 +1005,9 @@ async function buildWith(s, p, { page, history, text, alt, fix, title = '', look
     emit({ type: 'say', text: line });
   };
   if (!fix) speakFirst({ history, text, alt, title }, sayNow, { signal: voiceStop.signal }).catch(err => !voiceStop.signal.aborted && log(`agents voice failed: ${err.message.replace(/\s+/g, ' ').slice(0, 160)}`));
-  let reply;
+  const myStop = new AbortController();
+  buildStop = myStop;
+  let reply, asks;
   try {
     makeWay(s);
     await settled(w);
@@ -1019,7 +1023,7 @@ async function buildWith(s, p, { page, history, text, alt, fix, title = '', look
     // What the creation was asked for (kept across turns; the first request after a restart).
     const first = page ? w.asked || p.versions.filter(x => !x.continues).at(-1)?.request || '' : text;
     // What its helpers are told about the creation: a part of something new goes by the new request and look.
-    const asks = { asked: first, latest: page && !fix && text !== first ? text : '', look: creationLook };
+    asks = { asked: first, latest: page && !fix && text !== first ? text : '', look: creationLook };
     const about = job => (job.partial && page ? { asked: text, latest: '', look } : asks);
 
     let chars = 0;
@@ -1045,10 +1049,11 @@ async function buildWith(s, p, { page, history, text, alt, fix, title = '', look
       fix ? `The page just crashed with this problem:\n${fix}\nFix it (FIX blocks) without changing anything else. Keep DONE very short.` : `The kid just said: "${text}"`,
       !fix && alt && `(The other listener heard: "${alt}". Little kids are hard to hear - use both versions and the conversation to work out what they meant.)`,
     ].filter(Boolean).join('\n\n');
-    reply = await leadTurn(s, prompt, { about, fit: fresh => (fresh || !page ? FIT_NEW : FIT_CHANGE), quick: true, pageNow: page || '', onProgress: progress, narrate: fix ? null : text => emit({ type: 'narrate', text }), peek: peeks && !fix && config().team?.peek !== false ? peekThrough(emit) : null, fitThinking: lead().thinking.fit, priority: true, timeoutSec: Math.max(config().timeoutSec, 360), stallSec: 120 });
+    reply = await leadTurn(s, prompt, { about, fit: fresh => (fresh || !page ? FIT_NEW : FIT_CHANGE), quick: true, pageNow: page || '', onProgress: progress, narrate: fix ? null : text => emit({ type: 'narrate', text }), peek: peeks && !fix && config().team?.peek !== false ? peekThrough(emit) : null, stop: myStop.signal, fitThinking: lead().thinking.fit, priority: true, timeoutSec: Math.max(config().timeoutSec, 360), stallSec: 120 });
   } finally {
     over = true;
     voiceStop.abort();
+    if (buildStop === myStop) buildStop = null;
   }
   const r = parseReply(reply.text);
   let built = assemble(s.dir);

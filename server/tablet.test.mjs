@@ -26,6 +26,7 @@ test('perfNote includes per-frame draw breakdown and tablet-specific 60fps guida
     assert.match(slow3d, /Drawing: ~65 WebGL draws\/frame \(2 shadow\/FBO passes\)/);
     assert.match(slow3d, /renderer\.shadowMap/);
     assert.match(slow3d, /InstancedMesh/);
+    assert.match(slow3d, /Phaser/);
     assert.doesNotMatch(slow3d, /setLineDash/);
 
     // Desktop threshold stays at 30 fps
@@ -90,10 +91,12 @@ test('speech.stop is exported and warmAgy returns 0 when team.warm is false with
   }
 });
 
-test('voiceSystem and buddyIntro include toddler speech-to-text decoding examples', () => {
+test('voiceSystem and buddyIntro include toddler speech-to-text decoding examples and correction rule', () => {
   for (const text of [voiceSystem(), buddyIntro()]) {
     assert.match(text, /walket/);
     assert.match(text, /cloudwash/);
     assert.match(text, /dinner store/);
+    assert.match(text, /sieve it/);
   }
+  assert.match(buddyIntro(), /ALWAYS update or rebuild/);
 });
