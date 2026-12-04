@@ -80,9 +80,31 @@ public class MainActivity extends Activity {
     private final long[][] cornerTaps = new long[2][10];
     private final int[] cornerCount = new int[2];
 
+    // Jammed touch: changing the page under a finger that's down can leave the WebView dropping every
+    // tap after it until the page is loaded again (reproduced on WebView 145). The page reports each tap
+    // it gets (Bridge.touched); two taps in a row that never arrive mean it's jammed, and the page is
+    // loaded again - the same creation, with the kid's progress (bbUnfreeze in app.js).
+    private volatile long lastHeard = 0;
+    private int unheard = 0;
+    private long lastUnfreeze = 0;
+    private void checkHeard(long downAt) {
+        if (!showingPage || web == null) return;
+        if (lastHeard >= downAt - 100) { unheard = 0; return; }
+        if (++unheard < 2) return;
+        unheard = 0;
+        long now = System.currentTimeMillis();
+        if (now - lastUnfreeze < 5000) return; // (just did: let the page come back first)
+        lastUnfreeze = now;
+        android.util.Log.w("BuildBuddy", "taps aren't reaching the page: loading it again");
+        web.evaluateJavascript("window.bbUnfreeze ? bbUnfreeze() : location.reload()", null);
+        // (If the page can't even run that, its renderer is stuck: the renderer watch handles it.)
+    }
+
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
         if (showingPage && e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            final long downAt = System.currentTimeMillis();
+            ui.postDelayed(() -> checkHeard(downAt), 1500);
             float zone = 90 * getResources().getDisplayMetrics().density;
             int w = getWindow().getDecorView().getWidth();
             int corner = e.getY() > zone ? -1 : e.getX() < zone ? 0 : e.getX() > w - zone ? 1 : -1;
@@ -484,6 +506,7 @@ public class MainActivity extends Activity {
                 if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) said(id);
             }, () -> said(id)));
         }
+        @JavascriptInterface public void touched() { lastHeard = System.currentTimeMillis(); }
         @JavascriptInterface public void hush() { ui.post(() -> { if (tts != null) tts.stop(); }); }
         // English voices, as "name|locale|quality" lines, best first, for the grown-up panel.
         @JavascriptInterface public String voiceList() {

@@ -30,6 +30,15 @@
   const saved = window.__kbRestore?.keep;
   // A trial run (the app trying a fix out of sight before showing it): silent.
   const trial = Boolean(window.__kbRestore?.trial);
+  // Fingers on the page, for the app: it doesn't change the page under a finger (that jams the
+  // tablet's touch handling), and it watches for taps that never arrive here.
+  if (!trial) {
+    const down = new Set();
+    const tell = d => parent.postMessage({ kidbuild: true, type: 'fingers', n: down.size, down: d }, '*');
+    addEventListener('pointerdown', e => (down.add(e.pointerId), tell(true)), { capture: true, passive: true });
+    for (const type of ['pointerup', 'pointercancel'])
+      addEventListener(type, e => (down.delete(e.pointerId), tell(false)), { capture: true, passive: true });
+  }
   delete window.__kbRestore;
   const plain = v => v && typeof v === 'object' && !Array.isArray(v);
   const fits = (def, val) =>

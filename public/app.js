@@ -75,6 +75,8 @@ function cheer() {
 const audio = new AudioContext();
 const resumeAudio = () => audio.state === 'suspended' && audio.resume();
 addEventListener('pointerdown', resumeAudio, true);
+// (Every tap the page gets is reported to the tablet app, which watches for taps that never arrive.)
+addEventListener('pointerdown', () => window.BuildBuddyTablet?.touched?.(), true);
 addEventListener('keydown', resumeAudio, true);
 
 function tone(freq, at, dur, type = 'sine', gain = 0.12) {
@@ -255,7 +257,7 @@ function nextLine() {
     voice.hideTimer = setTimeout(() => {
       buddySaid.hidden = true;
       sleepTalk.hidden = true;
-    }, 3500);
+    }, TOUCH_ONLY ? 1000 : 3500); // (the kid can't read it yet: on the tablet it's out of the way quickly)
     return;
   }
   const { text } = item;
@@ -436,6 +438,31 @@ function showPage(html, { restore = null } = {}) {
   }
 }
 
+// Fingers on the creation right now (its page tells: see stage-shim.js). Changing the page under a
+// finger that's down jams the tablet's touch handling for the whole app until the page is loaded
+// again (reproduced on Android's WebView 145: every tap after it is lost, the game's and the app's) -
+// so a new version waits for the fingers to lift. (If it ever jams anyway: see bbUnfreeze.)
+let fingers = 0, fingersAt = 0;
+async function fingersOff() {
+  const since = Date.now();
+  // (A lift the page never told about mustn't hold things up forever: 20 s at most.)
+  while (fingers > 0 && Date.now() - fingersAt < 20000 && Date.now() - since < 20000) await sleep(100);
+  if (Date.now() - fingersAt < 250) await sleep(250); // (just lifted: let the touch finish)
+}
+
+// The tablet app noticed taps that never reached the page (the touch handling jammed): load the page
+// again - the same creation, with the kid's progress, and without a word - so the next tap works.
+window.bbUnfreeze = async () => {
+  if (window.__unfreezing) return;
+  window.__unfreezing = true;
+  let keep = null;
+  if (state.html) keep = (await askPage('keep?', 300))?.keep ?? (state.kept?.projectId === state.project?.id ? state.kept.keep : null);
+  try {
+    sessionStorage.setItem('unfrozen', JSON.stringify({ at: Date.now(), projectId: state.project?.id, keep }));
+  } catch {}
+  location.reload();
+};
+
 // Ask the page something and wait (briefly) for its answer.
 let askId = 0;
 const answers = new Map();
@@ -451,6 +478,7 @@ function askPage(type, timeoutMs) {
 // Put a new version of the same creation on the stage without losing the kid's progress: grab
 // the latest KB.keep values from the running page and hand them to the new one.
 async function swapPage(html, { continues = true } = {}) {
+  await fingersOff();
   const projectId = state.project?.id;
   let keep = null;
   if (continues && state.html) {
@@ -490,6 +518,11 @@ addEventListener('message', e => {
   if (e.source !== frame.contentWindow || !d?.kidbuild) return;
   if (d.type === 'key') handleKey(d);
   if (d.type === 'error') pageError(d.message);
+  if (d.type === 'fingers') {
+    fingers = d.n;
+    fingersAt = Date.now();
+    if (d.down) window.BuildBuddyTablet?.touched?.();
+  }
   if (d.type === 'keep' && d.keep && !state.sketch) state.kept = { projectId: state.project?.id, keep: d.keep };
   if (d.id && answers.has(d.id)) {
     answers.get(d.id)(d);
@@ -2134,8 +2167,16 @@ setInterval(() => {
   // in a row - it isn't put back on the stage.)
   const hung = location.hash === '#hung';
   if (hung) history.replaceState(null, '', location.pathname);
-  showPage(hung ? '' : s.html);
+  let unfrozen = null;
+  try {
+    unfrozen = JSON.parse(sessionStorage.getItem('unfrozen') || 'null');
+    sessionStorage.removeItem('unfrozen');
+  } catch {}
+  if (!(unfrozen && Date.now() - unfrozen.at < 15000 && unfrozen.projectId === s.project?.id)) unfrozen = null;
+  showPage(hung ? '' : s.html, { restore: unfrozen?.keep ? { keep: unfrozen.keep } : null });
+  if (unfrozen?.keep) state.kept = { projectId: s.project?.id, keep: unfrozen.keep };
   await initMic();
+  if (unfrozen) return setTimeout(warmUp, 8000); // (back to where it was, without a word)
   await sleep(600);
   const name = state.config.kidName ? ` ${state.config.kidName}` : '';
   if (state.timeUp) return;

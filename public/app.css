@@ -762,3 +762,14 @@ html.touch #stage { border-radius: 0 0 20px 20px; }
 .panel #usageOpen { padding: 12px 22px; border-radius: 12px; background: #e6e8f4; color: var(--ink); font: inherit; }
 html.touch .panel { gap: 12px; padding: 20px 26px; }
 html.touch .panel h1 { font-size: 24px; }
+
+/* The tablet: what the buddy says is a small, see-through note in the corner (the kid listens; the
+   words are for the grown-ups), not a card over the creation. */
+html.touch .bubble {
+  max-width: min(30vw, 380px);
+  padding: 8px 14px;
+  font-size: 16px;
+  border-radius: 18px;
+  opacity: 0.85;
+  box-shadow: 0 4px 12px #0002;
+}
