@@ -13,6 +13,16 @@ const TTS_CACHE = path.join(DATA, 'tts-cache');
 fs.mkdirSync(TMP, { recursive: true });
 fs.mkdirSync(TTS_CACHE, { recursive: true });
 
+// Remove stale temporary WAV clips left behind if the app was killed mid-listen or mid-talk.
+try {
+  const cutoff = Date.now() - 3600_000;
+  for (const name of fs.readdirSync(TMP)) {
+    if (!/\.wav$/.test(name)) continue;
+    const f = path.join(TMP, name);
+    try { if (fs.statSync(f).mtimeMs < cutoff) fs.rmSync(f, { force: true }); } catch {}
+  }
+} catch {}
+
 // The GPU (Vulkan) build is used when setup.sh could make one; it only uses the GPU when
 // config.whisper.gpu is on (see config.mjs for why that's off by default).
 const WHISPER_DIRS = ['build-vk/bin', 'build/bin', 'build/bin/Release'].map(d => path.join(ROOT, 'vendor/whisper.cpp', d));
@@ -143,7 +153,7 @@ async function transcribeParakeet(wav, p, signal) {
       `--encoder=${m('encoder.int8.onnx')}`, `--decoder=${m('decoder.int8.onnx')}`, `--joiner=${m('joiner.int8.onnx')}`,
       `--tokens=${m('tokens.txt')}`, '--model-type=nemo_transducer', '--decoding-method=modified_beam_search',
       '--max-active-paths=4', `--num-threads=${p.threads}`, file,
-    ], { timeoutSec: 60 });
+    ], { timeoutSec: 60, build: false });
     // One JSON line per file: {"text": "...", "tokens": [...], ...}
     const line = out.split('\n').find(l => l.startsWith('{'));
     return tidy(line ? JSON.parse(line).text || '' : '');
@@ -162,7 +172,7 @@ async function transcribeWhisper(wav, { context = '', talkMs = Infinity, threads
     const args = ['-m', whisperModel(), '-f', file, '-l', 'en', '-nt', '-np', '-sns', '-t', String(threads || c.whisper.threads)];
     if (!c.whisper.gpu) args.push('-ng'); // the game needs the GPU more than whisper does
     if (context) args.push('--prompt', context.slice(-400));
-    const text = tidy(await run(bin, args, { timeoutSec: 60 }));
+    const text = tidy(await run(bin, args, { timeoutSec: 60, build: false }));
     if (!text) return '';
     // A short mumble that comes back as one of the context sentences word for word is whisper
     // echoing its prompt, not the kid.
@@ -222,7 +232,7 @@ async function synthesize(text) {
       `--kokoro-data-dir=${m('espeak-ng-data')}`, `--kokoro-lexicon=${m('lexicon-us-en.txt')}`,
       `--kokoro-length-scale=${1 / k.speed}`, `--num-threads=${k.threads}`, `--sid=${k.sid}`,
       `--output-filename=${tmp}`, clean,
-    ], { timeoutSec: 60 });
+    ], { timeoutSec: 60, build: false });
   } else {
     const bin = findBin('piper', c.piper.bin, PIPER_DIRS);
     if (!bin) throw new Error('piper not found - run ./setup.sh');
@@ -239,6 +249,7 @@ async function synthesize(text) {
     if (!said) await run(bin, ['-m', resolvePath(c.piper.voice), '-f', (tmp = `${tmp}.cli.wav`), '--length_scale', String(c.piper.lengthScale), '--sentence_silence', '0.25', ...(c.piper.speaker != null ? ['--speaker', String(c.piper.speaker)] : [])], {
       input: clean,
       timeoutSec: 30,
+      build: false,
     });
   }
   fs.renameSync(tmp, file);

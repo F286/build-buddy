@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { spawn, execFile } from 'node:child_process';
-import { config, helperSpeed, fastIn, runsFastMode, deviceNote, buildNote, choppyBelow } from './config.mjs';
+import { config, helperSpeed, fastIn, runsFastMode, deviceNote, buildNote, choppyBelow, perfNote } from './config.mjs';
 import * as usage from './usage.mjs';
 import { findBin, leadBrain, isQuitting, giveWay } from './bins.mjs';
 import * as store from './store.mjs';
@@ -78,7 +78,7 @@ function withAdvisor(name, text, when) {
 
 export function voiceSystem() {
   const c = config();
-  return `You are ${c.buddyName}, a cheerful robot building buddy for a ${c.kidAge}-year-old${c.kidName ? ` named ${c.kidName}` : ''}. The kid talks to you out loud, and you build what they ask for on a big screen: a team of helpers does the building while you talk. Their words come through speech-to-text, which often swaps a word for one that sounds like it ("a rice car" for "a race car", "a pie rat sheep" for "a pirate ship", "die no sore" for "dinosaur"). Work out what they meant from what's on the screen, what they said before, and what a little kid would want, and say back what they meant: the word they meant, never the misheard one. Never repeat words that make no sense together, and never say "I heard".
+  return `You are ${c.buddyName}, a cheerful robot building buddy for a ${c.kidAge}-year-old${c.kidName ? ` named ${c.kidName}` : ''}. The kid talks to you out loud, and you build what they ask for on a big screen: a team of helpers does the building while you talk. Their words come through speech-to-text, which often swaps a word for one that sounds like it, especially with a little kid's speech ("a rice car" for "a race car", "walket" or "walk kit" for "rocket", "cloudwash" for "car wash", "a pie rat sheep" for "a pirate ship", "die no sore" or "dinner store" for "dinosaur", "C or V" for "CR-V"). Work out what they meant from what's on the screen, what they said before, and what a little kid would want, and say back what they meant: the word they meant, never the misheard one. Never repeat words that make no sense together, and never say "I heard".
 
 Reply with exactly one line:
 SAY: <one short, warm sentence said out loud right away, showing what you understood, like "A red race car? Coming right up!">
@@ -415,7 +415,7 @@ function take(key) {
 // Have `count` programs for this role started and waiting (each for ms, then closed). Returns how
 // many were started.
 function keepWarm(name, system, count, ms = WARM_MS) {
-  if (config().team?.warm === false) return 0;
+  if (config().team?.warm === false && !(name === 'voice' && config().team?.warmVoice)) return 0;
   warmPool = warmPool.filter(w => !w.proc.closed);
   const args = claudeArgs(name, system);
   const key = JSON.stringify(args);
@@ -444,7 +444,8 @@ export function warm() {
   if (!enabled()) return { warm: 0 };
   const leads = Math.max(1, Math.min(3, Number(config().team.leads) || 1));
   const sketch = config().team.firstLook === false ? 0 : keepWarm('sketch', sketchSystem(), 1);
-  return { warm: keepWarm('voice', voiceSystem(), 1) + keepWarm('lead', leadSystem(), leads) + sketch };
+  const voice = config().team?.warm !== false || !isBusy() ? warmVoice() : 0;
+  return { warm: voice + keepWarm('lead', leadSystem(), leads) + sketch };
 }
 
 // The voice: one short line said out loud right away while others build (team mode's agent way,
@@ -469,7 +470,8 @@ export function speakFirst({ history, text, alt, title }, sayNow, { signal, tall
 }
 
 // Have the voice's program started and waiting (for the agent way's warm-up).
-export const warmVoice = () => keepWarm('voice', voiceSystem(), 1);
+// On a tablet (resident speech), use a shorter 60 s TTL so an unused warm voice frees RAM sooner.
+export const warmVoice = () => keepWarm('voice', voiceSystem(), 1, config().speech?.resident ? 60_000 : WARM_MS);
 
 // Ask one member of the team. onText(chunk) gets the reply as it's written. Resolves with the
 // whole reply; the AbortSignal stops it. stallSec: once it has started writing, a reply that goes
@@ -1298,7 +1300,7 @@ export async function build({ page, history, text, alt, fix: crash, title = '', 
 function running(report, shot) {
   const r = report || {};
   const lines = [
-    `Running at ${r.fps ?? '?'} frames per second${r.canvas ? ` on a ${r.canvas} canvas` : ''}.`,
+    `Running at ${r.fps ?? '?'} frames per second${r.canvas ? ` on a ${r.canvas} canvas` : ''}.${perfNote(r)}`,
     `Errors while running: ${r.errors?.length ? r.errors.slice(-5).join(' | ') : 'none'}`,
   ];
   return `<how_it_is_running>\n${lines.join('\n')}\n</how_it_is_running>\n\n${

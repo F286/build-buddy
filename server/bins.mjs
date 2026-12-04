@@ -65,24 +65,27 @@ export function leadBrain() {
 
 // Run a program, feed `input` on stdin, stream stdout chunks to onStdout, and resolve with
 // everything it printed. Rejects on a non-zero exit, a timeout, or an abort.
-const runs = new Set(); // programs run() started that are still running
+const runs = new Set(); // { child, build } programs run() started that are still running
 
 // Build Buddy is quitting: they stop now, and no program is started from then on (the brains' own
 // starters ask isQuitting() too), so no other brain takes over from the ones stopped.
 let quitting = false;
-// (Also while a build that took far too long is given up - giveUp() - so that no other brain takes
-// over from the ones stopped, until carryOn().)
+// (Also while a build that took far too long or was left with New is given up - giveUp() - so that
+// no other brain takes over from the ones stopped, until carryOn(). Speech tools keep running.)
 let givingUp = false;
 export const isQuitting = () => quitting || givingUp;
 export function stopRuns() {
   quitting = true;
-  for (const child of runs) child.kill('SIGKILL');
+  for (const r of runs) r.child.kill('SIGKILL');
   runs.clear();
 }
 export function giveUp() {
   givingUp = true;
-  for (const child of runs) child.kill('SIGKILL');
-  runs.clear();
+  for (const r of [...runs]) {
+    if (!r.build) continue;
+    r.child.kill('SIGKILL');
+    runs.delete(r);
+  }
 }
 export const carryOn = () => (givingUp = false);
 
@@ -93,18 +96,19 @@ export function giveWay(child) {
   try { os.setPriority(child.pid, 15); } catch {}
 }
 
-export function run(bin, args, { input = '', cwd, env, timeoutSec = 120, onStdout } = {}) {
+export function run(bin, args, { input = '', cwd, env, timeoutSec = 120, onStdout, build = true } = {}) {
   return new Promise((resolve, reject) => {
-    if (quitting || givingUp) return reject(new Error('Build Buddy is quitting'));
+    if (quitting || (build && givingUp)) return reject(new Error('Build Buddy is quitting'));
     const child = spawn(bin, args, {
       cwd,
       env: { ...process.env, ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: process.platform === 'win32' && /\.cmd$/i.test(bin),
     });
-    runs.add(child);
+    const entry = { child, build };
+    runs.add(entry);
     if (/^(claude|agy|codex)/.test(path.basename(bin))) giveWay(child);
-    child.on('close', () => runs.delete(child));
+    child.on('close', () => runs.delete(entry));
     let out = '';
     let err = '';
     const timer = setTimeout(() => {

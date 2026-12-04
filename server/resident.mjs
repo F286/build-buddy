@@ -29,6 +29,8 @@ const { parentPort, workerData } = require('node:worker_threads');
 // this thread and the ones it starts.
 try { require('node:os').setPriority(0, 5); } catch {}
 const sherpa = require(workerData.sherpa);
+const cancel = workerData.cancel ? new Int32Array(workerData.cancel) : null;
+const cancelled = id => Boolean(cancel && Atomics.load(cancel, id & 15) === id);
 const m = f => workerData.model + '/' + f;
 let rec;
 try {
@@ -69,9 +71,11 @@ function pieces(x, rate) {
 }
 parentPort.on('message', ({ id, file }) => {
   try {
+    if (cancelled(id)) return parentPort.postMessage({ id, text: '' });
     const w = sherpa.readWave(file);
     const said = [];
     for (const piece of pieces(w.samples, w.sampleRate)) {
+      if (cancelled(id)) return parentPort.postMessage({ id, text: '' });
       const s = rec.createStream();
       s.acceptWaveform({ sampleRate: w.sampleRate, samples: piece });
       rec.decode(s);
@@ -90,7 +94,9 @@ let nextId = 1;
 
 function startEars({ model, threads }) {
   const pending = new Map();
-  const worker = new Worker(WORKER, { eval: true, workerData: { sherpa: require.resolve('sherpa-onnx-node'), model, threads } });
+  const cancelBuf = typeof SharedArrayBuffer === 'function' ? new SharedArrayBuffer(64) : null;
+  const cancel = cancelBuf ? new Int32Array(cancelBuf) : null;
+  const worker = new Worker(WORKER, { eval: true, workerData: { sherpa: require.resolve('sherpa-onnx-node'), model, threads, cancel: cancelBuf } });
   let readyResolve, readyReject;
   const ready = new Promise((res, rej) => ((readyResolve = res), (readyReject = rej)));
   ready.catch(() => {});
@@ -119,7 +125,7 @@ function startEars({ model, threads }) {
     if (ears?.worker === worker) ears = null;
     worker.terminate();
   });
-  ears = { worker, ready, pending, key: `${model}|${threads}` };
+  ears = { worker, ready, pending, cancel, key: `${model}|${threads}` };
   return ears;
 }
 
@@ -134,22 +140,34 @@ export function warm(p) {
 
 let line = Promise.resolve(); // one at a time, so one no longer wanted can be skipped before it starts
 export function hear(file, p, signal) {
-  const mine = line.then(() => (signal?.aborted ? '' : hearNow(file, p)));
+  const mine = line.then(() => (signal?.aborted ? '' : hearNow(file, p, signal)));
   line = mine.catch(() => {});
   return mine;
 }
 
-async function hearNow(file, p) {
+async function hearNow(file, p, signal) {
   const e = !ears || ears.key !== `${p.model}|${p.threads}` ? (warm(p), ears) : ears;
   await e.ready;
+  if (signal?.aborted) return '';
   const id = nextId++;
+  if (e.cancel) Atomics.store(e.cancel, id & 15, 0);
   return new Promise((resolve, reject) => {
+    // Signal the worker across pieces when the request is aborted (e.g. dropEarly when the kid
+    // keeps talking), while still waiting for the current piece to return so file cleanup stays safe.
+    const onAbort = () => { if (e.cancel) Atomics.store(e.cancel, id & 15, id); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const cleanup = () => signal?.removeEventListener('abort', onAbort);
     const timer = setTimeout(() => {
+      cleanup();
       e.pending.delete(id);
       reject(new Error('listening took too long'));
       e.worker.terminate(); // (stuck: start afresh next time)
     }, 60_000);
-    e.pending.set(id, { resolve, reject, timer });
+    e.pending.set(id, {
+      resolve: v => { cleanup(); resolve(v); },
+      reject: err => { cleanup(); reject(err); },
+      timer,
+    });
     e.worker.postMessage({ id, file });
   });
 }

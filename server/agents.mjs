@@ -16,7 +16,7 @@
 // the overwatch), it's handed the page as it is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, helperSpeed, fastIn, fastEver, buildNote, choppyBelow } from './config.mjs';
+import { config, helperSpeed, fastIn, fastEver, buildNote, perfNote } from './config.mjs';
 import * as store from './store.mjs';
 import { buddyIntro, talkingRules, worldRules, buildingRules, pickLook, parseReply, field, log, isBusy, WORK_DIR } from './ai.mjs';
 import { Session } from './solo.mjs';
@@ -575,7 +575,10 @@ export function warm() {
   if (isBusy() && session?.projectId !== store.currentProject().id) return { warm: 0 };
   try {
     const s = sessionFor(store.currentProject().id, { renew: true });
-    return { warm: (s === before ? 0 : 1) + (config().team?.warm === false ? 0 : warmVoice()) };
+    // On the tablet, warmVoice starts the single voice process while the kid talks (only when idle
+    // so peak build memory is unchanged), cutting ~3.5-4 s off Sparky's spoken reply.
+    const wantVoice = config().team?.warm !== false || (config().team?.warmVoice && !isBusy());
+    return { warm: (s === before ? 0 : 1) + (wantVoice ? warmVoice() : 0) };
   } catch {
     return { warm: 0 };
   }
@@ -705,84 +708,90 @@ export async function build({ page, history, text, alt, fix, title = '', look = 
   const p = store.currentProject();
   const w = workFor(p.id);
   const s = sessionFor(p.id, { renew: true });
-  makeWay(s);
-  await settled(w);
-  await s.use(page ? lead().model : lead().firstModel || lead().model);
-  await s.think(lead().thinking.build);
-  makeWay(s); // (one that started meanwhile)
-
-  // Sparky answers out loud right away, while the team builds.
+  // Sparky answers out loud right away, while the team builds (and before a pass at work has stopped).
   let over = false;
+  const voiceStop = new AbortController();
   const sayNow = line => {
     if (over || state.said) return;
     state.said = line;
     emit({ type: 'say', text: line });
   };
-  if (!fix) speakFirst({ history, text, alt, title }, sayNow).catch(err => log(`agents voice failed: ${err.message.replace(/\s+/g, ' ').slice(0, 160)}`));
-
-  // How its files stand, and what the polisher changed since its last turn (which no longer counts
-  // if the page changed outside the files since). Told that, it still knows the rest - unless its
-  // parts are gone.
-  const knew = s.files === page;
-  const files = syncState(s, page);
-  const report = files === 'outside' ? '' : reportSaid(w.reports);
-  const known = s.turns > 0 && Boolean(page) && (knew ? files !== 'whole' : Boolean(report) && files === 'inside');
-  const note = [stateSaid(files, report), w.notes[s.label]].filter(Boolean).join(' ');
-  [w.notes[s.label], w.reports] = ['', []];
-  // (For the polisher to be told: what it changes in the files.)
-  const telling = polisher().on;
-  const filesBefore = telling ? snapshot(s.dir) : null;
-  const creationLook = page ? p.versions.filter(x => x.look).at(-1)?.look || look : look;
-  // What the creation was asked for (kept across turns; the first request after a restart).
-  const first = page ? w.asked || p.versions.filter(x => !x.continues).at(-1)?.request || '' : text;
-  const rules = path.join(s.dir, 'rules.md');
-  // (Kept for its passes only once the page changes: a turn that only talked leaves them as they were.)
-  const asks = !fix || !fs.existsSync(rules) ? { asked: first, latest: page && !fix && text !== first ? text : '', look: creationLook, freshLook: page && !fix && look !== creationLook ? look : '' } : null;
-  if (asks) fs.writeFileSync(rules, helperRules(asks));
-
-  let chars = 0;
-  let heard = ''; // the lead's own words this build (an interrupted turn's TITLE line among them)
-  const team = helperTracker(() => progress());
-  const progress = () => emit({ type: 'progress', chars, helpers: team.helpers.size, helpersDone: team.done, team: true, leads: 1 });
-  progress();
-  const prompt = [
-    page ? note || (known ? '' : 'Your folder holds the creation as it is.') : 'The screen is blank - nothing has been built yet: your folder is empty.',
-    !fix && (page ? `If this turns into a fresh new page, try this look, unless the kid asked for something else: ${look} - giving every part a fresh file (parts/ still holds the old creation's).` : `For this new creation, try this look, unless the kid asked for something else: ${look}.`),
-    !known && historyNote(history),
-    fix ? `The page just crashed with this problem:\n${fix}\nFix it in the files without changing anything else. Keep DONE very short.` : `The kid just said: "${text}"`,
-    !fix && alt && `(The other listener heard: "${alt}". Little kids are hard to hear - use both versions and the conversation to work out what they meant.)`,
-  ].filter(Boolean).join('\n\n');
-  const turn = {
-    priority: true,
-    timeoutSec: Math.max(config().timeoutSec, 360),
-    stallSec: 120,
-    onText: chunk => {
-      heard += chunk;
-      chars += chunk.length;
-      progress();
-    },
-    onEvent: ev => {
-      team.onEvent(ev);
-      // (The helpers' writing keeps the building blocks coming too.)
-      if (ev.parent_tool_use_id && ev.type === 'stream_event' && ev.event?.delta?.type === 'text_delta') {
-        chars += ev.event.delta.text.length;
-        progress();
-      }
-    },
-  };
+  if (!fix) speakFirst({ history, text, alt, title }, sayNow, { signal: voiceStop.signal }).catch(err => !voiceStop.signal.aborted && log(`agents voice failed: ${err.message.replace(/\s+/g, ' ').slice(0, 160)}`));
+  let watch = null;
+  let telling = false;
+  let filesBefore = null;
+  let rules = '';
+  let asks = null;
+  let team = null;
   let reply;
-  let stuck = null;
-  let stopped = [];
-  // A helper gone silent stops the lead's turn - and with it every helper still at work. Once more
-  // in the turn that follows, and the build fails (the classic way takes over).
-  const watch = setInterval(() => {
-    const job = s.current?.interrupted ? null : team.stuck(HELPER_STALL_MS);
-    if (!job) return;
-    [stuck, stopped] = [job, team.stopAll()];
-    log(`agents: a helper got stuck (${job}), stopping the turn${stopped.length > 1 ? ` and ${stopped.length - 1} more helpers` : ''}`);
-    s.interrupt();
-  }, 5000);
   try {
+    makeWay(s);
+    await settled(w);
+    await s.use(page ? lead().model : lead().firstModel || lead().model);
+    await s.think(lead().thinking.build);
+    makeWay(s); // (one that started meanwhile)
+
+    // How its files stand, and what the polisher changed since its last turn (which no longer counts
+    // if the page changed outside the files since). Told that, it still knows the rest - unless its
+    // parts are gone.
+    const knew = s.files === page;
+    const files = syncState(s, page);
+    const report = files === 'outside' ? '' : reportSaid(w.reports);
+    const known = s.turns > 0 && Boolean(page) && (knew ? files !== 'whole' : Boolean(report) && files === 'inside');
+    const note = [stateSaid(files, report), w.notes[s.label]].filter(Boolean).join(' ');
+    [w.notes[s.label], w.reports] = ['', []];
+    // (For the polisher to be told: what it changes in the files.)
+    telling = polisher().on;
+    filesBefore = telling ? snapshot(s.dir) : null;
+    const creationLook = page ? p.versions.filter(x => x.look).at(-1)?.look || look : look;
+    // What the creation was asked for (kept across turns; the first request after a restart).
+    const first = page ? w.asked || p.versions.filter(x => !x.continues).at(-1)?.request || '' : text;
+    rules = path.join(s.dir, 'rules.md');
+    // (Kept for its passes only once the page changes: a turn that only talked leaves them as they were.)
+    asks = !fix || !fs.existsSync(rules) ? { asked: first, latest: page && !fix && text !== first ? text : '', look: creationLook, freshLook: page && !fix && look !== creationLook ? look : '' } : null;
+    if (asks) fs.writeFileSync(rules, helperRules(asks));
+
+    let chars = 0;
+    let heard = ''; // the lead's own words this build (an interrupted turn's TITLE line among them)
+    team = helperTracker(() => progress());
+    const progress = () => emit({ type: 'progress', chars, helpers: team.helpers.size, helpersDone: team.done, team: true, leads: 1 });
+    progress();
+    const prompt = [
+      page ? note || (known ? '' : 'Your folder holds the creation as it is.') : 'The screen is blank - nothing has been built yet: your folder is empty.',
+      !fix && (page ? `If this turns into a fresh new page, try this look, unless the kid asked for something else: ${look} - giving every part a fresh file (parts/ still holds the old creation's).` : `For this new creation, try this look, unless the kid asked for something else: ${look}.`),
+      !known && historyNote(history),
+      fix ? `The page just crashed with this problem:\n${fix}\nFix it in the files without changing anything else. Keep DONE very short.` : `The kid just said: "${text}"`,
+      !fix && alt && `(The other listener heard: "${alt}". Little kids are hard to hear - use both versions and the conversation to work out what they meant.)`,
+    ].filter(Boolean).join('\n\n');
+    const turn = {
+      priority: true,
+      timeoutSec: Math.max(config().timeoutSec, 360),
+      stallSec: 120,
+      onText: chunk => {
+        heard += chunk;
+        chars += chunk.length;
+        progress();
+      },
+      onEvent: ev => {
+        team.onEvent(ev);
+        // (The helpers' writing keeps the building blocks coming too.)
+        if (ev.parent_tool_use_id && ev.type === 'stream_event' && ev.event?.delta?.type === 'text_delta') {
+          chars += ev.event.delta.text.length;
+          progress();
+        }
+      },
+    };
+    let stuck = null;
+    let stopped = [];
+    // A helper gone silent stops the lead's turn - and with it every helper still at work. Once more
+    // in the turn that follows, and the build fails (the classic way takes over).
+    watch = setInterval(() => {
+      const job = s.current?.interrupted ? null : team.stuck(HELPER_STALL_MS);
+      if (!job) return;
+      [stuck, stopped] = [job, team.stopAll()];
+      log(`agents: a helper got stuck (${job}), stopping the turn${stopped.length > 1 ? ` and ${stopped.length - 1} more helpers` : ''}`);
+      s.interrupt();
+    }, 5000);
     reply = await s.ask(prompt, turn).catch(err => {
       if (!stuck || err.message !== 'interrupted') throw err;
       // It knows everything it planned: it finishes the stopped helpers' jobs itself.
@@ -794,6 +803,7 @@ export async function build({ page, history, text, alt, fix, title = '', look = 
   } finally {
     clearInterval(watch);
     over = true;
+    voiceStop.abort();
   }
   const r = parseReply(reply.text);
   let built = assemble(s.dir);
@@ -840,8 +850,7 @@ export async function build({ page, history, text, alt, fix, title = '', look = 
 
 function running(report, shot) {
   const r = report || {};
-  const slow = r.fps != null && r.fps < choppyBelow() ? '\nIf that feels slow, make each frame lighter - never by taking away what the look asked for.' : '';
-  return `<how_it_is_running>\nRunning at ${r.fps ?? '?'} frames per second${r.canvas ? ` on a ${r.canvas} canvas` : ''}.${slow}\nErrors while running: ${r.errors?.length ? r.errors.slice(-5).join(' | ') : 'none'}\n</how_it_is_running>\n\n${
+  return `<how_it_is_running>\nRunning at ${r.fps ?? '?'} frames per second${r.canvas ? ` on a ${r.canvas} canvas` : ''}.${perfNote(r)}\nErrors while running: ${r.errors?.length ? r.errors.slice(-5).join(' | ') : 'none'}\n</how_it_is_running>\n\n${
     shot ? `A screenshot of it right now is in the file ${shot} - look at it first (with the Read tool).` : 'There is no screenshot, so judge from the files.'
   }`;
 }

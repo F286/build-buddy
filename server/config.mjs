@@ -341,9 +341,24 @@ export function touchOnly() {
   return Boolean(config().touchOnly ?? process.env.KIDBUILD_ON_TABLET === '1');
 }
 
-// Below this many frames per second the checkers make each frame lighter: 30 on a computer, but
-// on the tablet anything short of a steady 60 shows (see TABLET_SPEED).
-export const choppyBelow = () => 30; // (57 on the tablet was tried: rebuilds didn't get faster, only more swaps)
+// Below this many frames per second the checkers make each frame lighter: 30 on a computer, 56 on
+// the tablet (paired with per-frame draw counts from stage-shim.js so polishers fix the real cause).
+export const choppyBelow = () => (touchOnly() ? 56 : 30);
+
+// Per-frame drawing breakdown + actionable hint for polish/watch prompts when frames drop.
+export function perfNote(report) {
+  const r = report || {};
+  const lines = [];
+  if (r.draw) lines.push(`Drawing: ${r.draw}.`);
+  if (r.fps != null && r.fps < choppyBelow()) {
+    lines.push(
+      touchOnly()
+        ? 'That is below 60 fps on this tablet. Use the Drawing counts above to fix the real cause: bake static scenery, dashed outlines (setLineDash), clip() paths, and repeated character shapes onto offscreen canvases/sprites once and stamp with drawImage. Do NOT just shrink canvas resolution unless draw calls are already low - and never take away what the look asked for.'
+        : 'If that feels slow, make each frame lighter (fewer separate draws, meshes, lights or shadow-casters, nothing made every frame) - never by taking away what the look asked for.',
+    );
+  }
+  return lines.length ? `\n${lines.join('\n')}` : '';
+}
 
 export function deviceNote() {
   if (!touchOnly()) return '';

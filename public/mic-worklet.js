@@ -1,26 +1,41 @@
 // Hands raw microphone samples to the page in ~20 ms batches while recording.
 // Between recordings it keeps a rolling half-second preroll and the room noise floor inside the
 // audio thread, so normal play has zero main-thread wakeups or allocations from the microphone.
+// While Sparky is speaking (and briefly after), preroll & floor tracking pause so Sparky's own
+// voice is never captured into the kid's recording.
 class Recorder extends AudioWorkletProcessor {
   constructor() {
     super();
     this.buf = new Float32Array(1024);
     this.n = 0;
     this.recording = false;
+    this.speaking = false;
+    this.coolChunks = 0;
+    this.skipChunks = 0;
     this.floor = 0.002;
     this.ring = Array.from({ length: 24 }, () => new Float32Array(1024));
     this.head = 0;
     this.count = 0;
     this.port.onmessage = e => {
-      if (e.data?.type === 'start') {
-        this.recording = true;
-        const preroll = [];
-        const start = (this.head - this.count + this.ring.length) % this.ring.length;
-        for (let i = 0; i < this.count; i++) preroll.push(this.ring[(start + i) % this.ring.length].slice(0));
+      const msg = e.data;
+      if (msg?.type === 'speaking') {
+        this.speaking = Boolean(msg.on);
         this.count = 0;
-        this.port.postMessage({ preroll, floor: this.floor, gen: e.data.gen }, preroll.map(b => b.buffer));
-      } else if (e.data === 'stop') {
+        if (!this.speaking) this.coolChunks = 8; // (~170 ms acoustic tail after Sparky stops)
+      } else if (msg?.type === 'start') {
+        this.recording = true;
+        this.skipChunks = msg.skip || 0;
+        const preroll = [];
+        if (msg.preroll !== false && !this.speaking && this.coolChunks === 0) {
+          const start = (this.head - this.count + this.ring.length) % this.ring.length;
+          for (let i = 0; i < this.count; i++) preroll.push(this.ring[(start + i) % this.ring.length].slice(0));
+        }
+        this.coolChunks = 0;
+        this.count = 0;
+        this.port.postMessage({ preroll, floor: this.floor, gen: msg.gen }, preroll.map(b => b.buffer));
+      } else if (msg === 'stop') {
         this.recording = false;
+        this.skipChunks = 0;
       }
     };
   }
@@ -33,8 +48,16 @@ class Recorder extends AudioWorkletProcessor {
         if (this.n === this.buf.length) {
           this.n = 0;
           if (this.recording) {
-            const out = this.buf.slice(0);
-            this.port.postMessage(out, [out.buffer]);
+            if (this.skipChunks > 0) {
+              this.skipChunks--;
+            } else {
+              const out = this.buf.slice(0);
+              this.port.postMessage(out, [out.buffer]);
+            }
+          } else if (this.speaking) {
+            // (Skip Sparky's own speech so it neither enters preroll nor skews the noise floor.)
+          } else if (this.coolChunks > 0) {
+            this.coolChunks--;
           } else {
             let sum = 0;
             for (let j = 0; j < this.buf.length; j++) sum += this.buf[j] * this.buf[j];

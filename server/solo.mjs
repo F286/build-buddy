@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, fastIn, fastEver, runsFastMode, buildNote } from './config.mjs';
+import { config, fastIn, fastEver, runsFastMode, buildNote, perfNote } from './config.mjs';
 import * as usage from './usage.mjs';
 import { findBin, leadBrain, isQuitting, giveWay } from './bins.mjs';
 import * as store from './store.mjs';
@@ -87,10 +87,7 @@ function requestPrompt({ page, known, note, history, text, alt, fix, look }) {
 
 function running(report, shot) {
   const r = report || {};
-  // Slow: lighter frames, but never by taking away what the look asked for (that's what a kid -
-  // and a parent - sees first; a slow computer is better served by lighter drawing).
-  const slow = r.fps != null && r.fps < 30 ? '\nIf that feels slow, make each frame lighter (fewer separate meshes, lights or shadow-casters, nothing made every frame) - never by taking away what the look asked for, like its shadows, glow or smooth edges.' : '';
-  return `<how_it_is_running>\nRunning at ${r.fps ?? '?'} frames per second${r.canvas ? ` on a ${r.canvas} canvas` : ''}.${slow}\nErrors while running: ${r.errors?.length ? r.errors.slice(-5).join(' | ') : 'none'}\n</how_it_is_running>\n\n${
+  return `<how_it_is_running>\nRunning at ${r.fps ?? '?'} frames per second${r.canvas ? ` on a ${r.canvas} canvas` : ''}.${perfNote(r)}\nErrors while running: ${r.errors?.length ? r.errors.slice(-5).join(' | ') : 'none'}\n</how_it_is_running>\n\n${
     shot ? `A screenshot of it right now is in the file ${shot} - look at it first (with the Read tool).` : 'There is no screenshot, so judge from the page.'
   }`;
 }

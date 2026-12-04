@@ -4,7 +4,7 @@
 // creation is running plus a screenshot (public/stage-shim.js → public/app.js → POST /api/watch).
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, choppyBelow } from './config.mjs';
+import { config, choppyBelow, perfNote } from './config.mjs';
 import * as store from './store.mjs';
 import * as ai from './ai.mjs';
 import { installed } from './bins.mjs';
@@ -45,7 +45,7 @@ ${ai.buildingRules()}`;
 function describe(report, shot) {
   const r = report || {};
   const lines = [
-    `On screen for ${Math.round(r.shownSec || 0)} s; ${r.fps ?? '?'} frames per second; last key press or click ${r.idleSec == null ? 'unknown' : `${Math.round(r.idleSec)} s ago`}.`,
+    `On screen for ${Math.round(r.shownSec || 0)} s; ${r.fps ?? '?'} frames per second; last key press or click ${r.idleSec == null ? 'unknown' : `${Math.round(r.idleSec)} s ago`}.${perfNote(r)}`,
     `Errors: ${r.errors?.length ? r.errors.slice(-5).join(' | ') : 'none'}`,
     `Kept values (KB.keep): ${r.keep ? JSON.stringify(r.keep).slice(0, 600) : 'none'}`,
     `Page: ${r.canvas ? `canvas ${r.canvas}` : 'no canvas'}${r.blank ? ', the screen looks blank (all one color)' : ''}; ${r.elements ?? '?'} elements; text: ${JSON.stringify((r.text || '').slice(0, 200))}`,

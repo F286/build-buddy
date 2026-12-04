@@ -316,6 +316,8 @@ button {
 .side.right { justify-content: flex-end; }
 
 .round {
+  position: relative;
+  touch-action: none;
   width: 84px;
   height: 84px;
   border-radius: 50%;
@@ -740,6 +742,7 @@ html.touch { --dock-h: 72px; }
 html.touch #dock { padding: 0 18px; }
 html.touch #undoBtn { display: none; }
 html.touch .round { width: 54px; height: 54px; box-shadow: 0 5px 0 #0004, inset 0 -4px 0 #0002; }
+html.touch .round::after { content: ''; position: absolute; inset: -9px -11px -6px; border-radius: 50%; } /* (bigger touch target without overlapping adjacent buttons or the stage) */
 html.touch .round svg { width: 30px; height: 30px; }
 html.touch .round:active, html.touch .round.pressed { transform: translateY(4px); box-shadow: 0 1px 0 #0004; }
 html.touch #micBtn { width: 66px; height: 66px; box-shadow: 0 5px 0 var(--coral-dark); }
@@ -750,7 +753,7 @@ html.touch #micBtn.listening { transform: translateY(3px) scale(1.08); box-shado
 html.touch #micBtn.thinking { box-shadow: 0 5px 0 #6d3fd6; }
 html.touch #micBtn.nomic { box-shadow: 0 5px 0 #6b7099; }
 html.touch .buddy { width: 50px; height: 52px; }
-html.touch .side { gap: 14px; }
+html.touch .side { gap: 22px; }
 /* Square edge into the dock on the tablet: a rounded clip mask over the full-screen canvas costs
    ~2-3 fps on a Fire HD 8 every frame (measured: 52.5 -> 55.2 fps on a busy scene). */
 html.touch #stage { border-radius: 0; }
@@ -775,3 +778,13 @@ html.touch .bubble {
   background: #fffd; /* (a little see-through) */
   box-shadow: 0 4px 12px #0002;
 }
+html.touch #building {
+  top: 10px;
+  gap: 12px;
+  max-width: min(460px, calc(100% - 24px));
+  padding: 8px 16px 8px 12px;
+  border-radius: 16px;
+}
+html.touch #building .label { font-size: 12px; }
+html.touch #buildingWhat { font-size: 16px; }
+html.touch #buildingNext { font-size: 13px; }

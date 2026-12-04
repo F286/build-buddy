@@ -171,6 +171,10 @@ function builtAgents(version) {
   return agents.madeByAgents(store.currentProject(), version);
 }
 
+// The build currently in flight (if any), so tapping New Page can stop it right away instead of
+// leaving an unreachable creation blocking the kid's next request for a minute.
+let activeBuild = null;
+
 const routes = {
   'GET /api/state': () => {
     const p = store.currentProject();
@@ -204,10 +208,14 @@ const routes = {
     // kid hears "try again" and the very next request is built (not turned away as busy).
     const limitSec = config().buildLimitSec ?? Math.max(300, config().timeoutSec * 1.5);
     let gaveUp = null;
+    let giveUpTimer = null;
+    let markDone;
+    const done = new Promise(r => (markDone = r));
     const stopAll = why => {
       if (gaveUp || over) return;
       gaveUp = why;
-      console.error(`build given up: ${why}`);
+      if (why === 'new page') ai.log('BUILD cancelled (kid tapped New Page)');
+      else console.error(`build given up: ${why}`);
       giveUp();
       ai.stopAgy();
       agents.stop();
@@ -215,26 +223,33 @@ const routes = {
       team.stopPrograms();
       // (Should a brain not notice it was stopped, the page is still answered, and building
       // isn't left switched off.)
-      setTimeout(() => {
+      giveUpTimer = setTimeout(() => {
         if (over) return;
         carryOn();
         emit({ type: 'error', message: `gave up: ${why}` });
         over = true;
+        if (activeBuild === mine) activeBuild = null;
+        markDone();
         res.end();
       }, 15000);
     };
+    const mine = { stop: stopAll, done };
+    activeBuild = mine;
     const limit = setTimeout(() => stopAll(`took longer than ${limitSec}s`), limitSec * 1000);
     const keepAlive = setInterval(() => emit({ type: 'alive' }), 15000); // (the page knows it's still at work)
     res.on('close', () => !over && stopAll('the page stopped waiting'));
     try {
       await ai.build({ text: text?.trim(), alt: alt?.trim(), fix, last: Boolean(grace && timeIsUp()), peeks: Boolean(peeks) }, emit);
     } catch (err) {
-      console.error('build failed:', err.message);
+      if (gaveUp !== 'new page') console.error('build failed:', err.message);
       emit({ type: 'error', message: gaveUp ? `gave up: ${gaveUp}` : err.message, blocked: !gaveUp && /safety filter/i.test(err.message) });
     } finally {
       clearTimeout(limit);
+      clearTimeout(giveUpTimer);
       clearInterval(keepAlive);
       if (gaveUp) carryOn();
+      if (activeBuild === mine) activeBuild = null;
+      markDone();
     }
     if (over) return; // (already answered, above)
     // Fixing a wobbly bit doesn't use up play time: add it back (unless a grown-up changed the
@@ -338,9 +353,14 @@ const routes = {
     return { dropped: true };
   },
 
-  // (While something is building, a fresh page is a new creation: what's building finishes into the
-  // one it was asked for, which the kid has moved on from.)
-  'POST /api/new': () => {
+  // Tapping New Page during a build cancels that abandoned build right away so the kid's next
+  // request can start immediately instead of waiting a minute, and reuses an already-empty page.
+  'POST /api/new': async () => {
+    if (activeBuild) {
+      const leaving = activeBuild;
+      leaving.stop('new page');
+      await Promise.race([leaving.done, new Promise(r => setTimeout(r, 2000))]);
+    }
     const prev = store.currentProject().id;
     const p = store.newProject({ fresh: ai.isBusy() });
     if (!ai.isBusy() && p.id !== prev && config().speech?.resident) {

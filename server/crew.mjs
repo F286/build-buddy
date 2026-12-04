@@ -24,7 +24,7 @@
 // screenshots of it and grows and polishes it in the same session; the kid's changes go to it too.
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, fastIn, fastEver, buildNote } from './config.mjs';
+import { config, fastIn, fastEver, buildNote, perfNote } from './config.mjs';
 import * as store from './store.mjs';
 import { buddyIntro, talkingRules, worldRules, buildingRules, pickLook, parseReply, field, log, isBusy, WORK_DIR } from './ai.mjs';
 import { Session } from './solo.mjs';
@@ -342,7 +342,9 @@ export function warm() {
   if (isBusy() && session?.projectId !== store.currentProject().id) return { warm: 0 };
   try {
     const s = sessionFor(store.currentProject().id, { renew: true });
-    const others = config().team?.warm === false ? 0 : warmVoice() + keepRoleWarm('agentHelper', helperSystem(true), Math.max(7, maxHelpers()));
+    const wantWarm = config().team?.warm !== false;
+    const wantVoice = wantWarm || (config().team?.warmVoice && !isBusy());
+    const others = (wantVoice ? warmVoice() : 0) + (wantWarm ? keepRoleWarm('agentHelper', helperSystem(true), Math.max(7, maxHelpers())) : 0);
     return { warm: (s === before ? 0 : 1) + others };
   } catch {
     return { warm: 0 };
@@ -351,6 +353,7 @@ export function warm() {
 
 export function stop() {
   work.stopPass?.(); // (a pass's helpers too)
+  for (const answer of [...peeks.values()]) answer(null, true);
   session?.end();
   session = null;
 }
@@ -709,11 +712,13 @@ function peekThrough(emit) {
     new Promise(resolve => {
       const id = `${Date.now().toString(36)}-${++peekCount}`;
       const t0 = Date.now();
-      const answer = seen => {
+      const answer = (seen, cancelled = false) => {
         clearTimeout(timer);
         peeks.delete(id);
-        peekMisses = seen?.screenshot ? 0 : peekMisses + 1;
-        log(`agents: ${seen?.screenshot ? `a peek at it, out of sight, in ${((Date.now() - t0) / 1000).toFixed(1)}s` : `no picture of it within ${((Date.now() - t0) / 1000).toFixed(1)}s`}${seen?.errors?.length ? ` - it threw: ${seen.errors[0].slice(0, 100)}` : ''}${peekMisses >= 2 ? ' (not asking again)' : ''}`);
+        if (!cancelled) {
+          peekMisses = seen?.screenshot ? 0 : peekMisses + 1;
+          log(`agents: ${seen?.screenshot ? `a peek at it, out of sight, in ${((Date.now() - t0) / 1000).toFixed(1)}s` : `no picture of it within ${((Date.now() - t0) / 1000).toFixed(1)}s`}${seen?.errors?.length ? ` - it threw: ${seen.errors[0].slice(0, 100)}` : ''}${peekMisses >= 2 ? ' (not asking again)' : ''}`);
+        }
         resolve(seen);
       };
       const timer = setTimeout(() => answer(null), peekMs());
@@ -991,62 +996,59 @@ async function buildWith(s, p, { page, history, text, alt, fix, title = '', look
   page = page && unmarked(page);
   // Sparky answers out loud right away, while the team builds (and before a pass at work has stopped).
   let over = false;
+  const voiceStop = new AbortController();
   const sayNow = line => {
     if (over || state.said) return;
     state.said = line;
     emit({ type: 'say', text: line });
   };
-  if (!fix) speakFirst({ history, text, alt, title }, sayNow).catch(err => log(`agents voice failed: ${err.message.replace(/\s+/g, ' ').slice(0, 160)}`));
+  if (!fix) speakFirst({ history, text, alt, title }, sayNow, { signal: voiceStop.signal }).catch(err => !voiceStop.signal.aborted && log(`agents voice failed: ${err.message.replace(/\s+/g, ' ').slice(0, 160)}`));
+  let reply;
   try {
     makeWay(s);
     await settled(w);
     await s.use(page ? lead().model : lead().firstModel || lead().model);
     await s.think(lead().thinking.build);
     makeWay(s); // (one that started meanwhile)
-  } catch (err) {
-    over = true; // (nothing more is said for a build that couldn't start)
-    throw err;
-  }
 
-  const known = s.turns > 0 && Boolean(page) && s.files === page;
-  const files = sync(s, page);
-  const note = [w.note, files].filter(Boolean).join('\n\n');
-  w.note = '';
-  const creationLook = page ? p.versions.filter(x => x.look).at(-1)?.look || look : look;
-  // What the creation was asked for (kept across turns; the first request after a restart).
-  const first = page ? w.asked || p.versions.filter(x => !x.continues).at(-1)?.request || '' : text;
-  // What its helpers are told about the creation: a part of something new goes by the new request and look.
-  const asks = { asked: first, latest: page && !fix && text !== first ? text : '', look: creationLook };
-  const about = job => (job.partial && page ? { asked: text, latest: '', look } : asks);
+    const known = s.turns > 0 && Boolean(page) && s.files === page;
+    const files = sync(s, page);
+    const note = [w.note, files].filter(Boolean).join('\n\n');
+    w.note = '';
+    const creationLook = page ? p.versions.filter(x => x.look).at(-1)?.look || look : look;
+    // What the creation was asked for (kept across turns; the first request after a restart).
+    const first = page ? w.asked || p.versions.filter(x => !x.continues).at(-1)?.request || '' : text;
+    // What its helpers are told about the creation: a part of something new goes by the new request and look.
+    const asks = { asked: first, latest: page && !fix && text !== first ? text : '', look: creationLook };
+    const about = job => (job.partial && page ? { asked: text, latest: '', look } : asks);
 
-  let chars = 0;
-  let helpers = { jobs: [], done: 0 };
-  const progress = (n = 0, crew = helpers) => {
-    if (over) return; // (its turn is over - or failed, and another way builds it: no late news of this team)
-    chars += n;
-    helpers = crew;
-    emit({ type: 'progress', chars, helpers: crew.jobs.length, helpersDone: crew.done, team: true, leads: 1, parts: crew.jobs.map(j => ({ emoji: j.emoji || '', done: j.state !== 'writing' })) });
-  };
-  progress();
-  // (It wrote page.html turns ago and has changed it since: with it in front of it, its FIX blocks'
-  // FINDs fit. The parts it's shown when they're written.)
-  let pageFile = '';
-  try {
-    if (page && !files) pageFile = `page.html, as it is now:\n${fs.readFileSync(path.join(s.dir, 'page.html'), 'utf8').trimEnd()}`;
-  } catch {}
-  const prompt = [
-    page ? note || (known ? '' : 'Your folder holds the creation as it is.') : 'The screen is blank - nothing has been built yet: your folder is empty.',
-    pageFile,
-    !fix && (page ? `If this turns into a fresh new page, try this look, unless the kid asked for something else: ${look}.` : `For this new creation, try this look, unless the kid asked for something else: ${look}.`),
-    !known && historyNote(history),
-    fix ? `The page just crashed with this problem:\n${fix}\nFix it (FIX blocks) without changing anything else. Keep DONE very short.` : `The kid just said: "${text}"`,
-    !fix && alt && `(The other listener heard: "${alt}". Little kids are hard to hear - use both versions and the conversation to work out what they meant.)`,
-  ].filter(Boolean).join('\n\n');
-  let reply;
-  try {
+    let chars = 0;
+    let helpers = { jobs: [], done: 0 };
+    const progress = (n = 0, crew = helpers) => {
+      if (over) return; // (its turn is over - or failed, and another way builds it: no late news of this team)
+      chars += n;
+      helpers = crew;
+      emit({ type: 'progress', chars, helpers: crew.jobs.length, helpersDone: crew.done, team: true, leads: 1, parts: crew.jobs.map(j => ({ emoji: j.emoji || '', done: j.state !== 'writing' })) });
+    };
+    progress();
+    // (It wrote page.html turns ago and has changed it since: with it in front of it, its FIX blocks'
+    // FINDs fit. The parts it's shown when they're written.)
+    let pageFile = '';
+    try {
+      if (page && !files) pageFile = `page.html, as it is now:\n${fs.readFileSync(path.join(s.dir, 'page.html'), 'utf8').trimEnd()}`;
+    } catch {}
+    const prompt = [
+      page ? note || (known ? '' : 'Your folder holds the creation as it is.') : 'The screen is blank - nothing has been built yet: your folder is empty.',
+      pageFile,
+      !fix && (page ? `If this turns into a fresh new page, try this look, unless the kid asked for something else: ${look}.` : `For this new creation, try this look, unless the kid asked for something else: ${look}.`),
+      !known && historyNote(history),
+      fix ? `The page just crashed with this problem:\n${fix}\nFix it (FIX blocks) without changing anything else. Keep DONE very short.` : `The kid just said: "${text}"`,
+      !fix && alt && `(The other listener heard: "${alt}". Little kids are hard to hear - use both versions and the conversation to work out what they meant.)`,
+    ].filter(Boolean).join('\n\n');
     reply = await leadTurn(s, prompt, { about, fit: fresh => (fresh || !page ? FIT_NEW : FIT_CHANGE), quick: true, pageNow: page || '', onProgress: progress, narrate: fix ? null : text => emit({ type: 'narrate', text }), peek: peeks && !fix && config().team?.peek !== false ? peekThrough(emit) : null, fitThinking: lead().thinking.fit, priority: true, timeoutSec: Math.max(config().timeoutSec, 360), stallSec: 120 });
   } finally {
     over = true;
+    voiceStop.abort();
   }
   const r = parseReply(reply.text);
   let built = assemble(s.dir);
@@ -1091,8 +1093,7 @@ async function buildWith(s, p, { page, history, text, alt, fix, title = '', look
 
 function running(report, shot) {
   const r = report || {};
-  const slow = r.fps != null && r.fps < 30 ? '\nIf that feels slow, make each frame lighter - never by taking away what the look asked for.' : '';
-  return `<how_it_is_running>\nRunning at ${r.fps ?? '?'} frames per second${r.canvas ? ` on a ${r.canvas} canvas` : ''}.${slow}\nErrors while running: ${r.errors?.length ? r.errors.slice(-5).join(' | ') : 'none'}\n</how_it_is_running>\n\n${
+  return `<how_it_is_running>\nRunning at ${r.fps ?? '?'} frames per second${r.canvas ? ` on a ${r.canvas} canvas` : ''}.${perfNote(r)}\nErrors while running: ${r.errors?.length ? r.errors.slice(-5).join(' | ') : 'none'}\n</how_it_is_running>\n\n${
     shot ? 'A screenshot of it right now is attached - look at it first.' : 'There is no screenshot, so judge from the files.'
   }`;
 }

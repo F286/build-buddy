@@ -4,13 +4,14 @@
   ],
   "stt": "parakeet",
   "parakeet": {
-    "threads": 3
+    "threads": 4
   },
   "tts": "piper",
   "team": {
     "leads": 1,
     "helpers": 2,
     "warm": false,
+    "warmVoice": true,
     "hedge": false
   },
   "watch": {

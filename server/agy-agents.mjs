@@ -16,7 +16,7 @@
 // the overwatch), it's handed the page as it is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, fastIn, fastEver, buildNote, touchOnly } from './config.mjs';
+import { config, fastIn, fastEver, buildNote, touchOnly, perfNote } from './config.mjs';
 import * as store from './store.mjs';
 import { buddyIntro, talkingRules, worldRules, buildingRules, pickLook, parseReply, applyLineEdits, field, log, isBusy, WORK_DIR, AgySession, askAgy, agyHelper, agyVoice, keepAgyWarm } from './ai.mjs';
 import { Session } from './solo.mjs';
@@ -1212,8 +1212,7 @@ export async function build({ page, history, text, alt, fix, title = '', look = 
 
 function running(report, shot) {
   const r = report || {};
-  const slow = r.fps != null && r.fps < 30 ? '\nIf that feels slow, make each frame lighter - never by taking away what the look asked for.' : '';
-  return `<how_it_is_running>\nRunning at ${r.fps ?? '?'} frames per second${r.canvas ? ` on a ${r.canvas} canvas` : ''}.${slow}\nErrors while running: ${r.errors?.length ? r.errors.slice(-5).join(' | ') : 'none'}\n</how_it_is_running>\n\n${
+  return `<how_it_is_running>\nRunning at ${r.fps ?? '?'} frames per second${r.canvas ? ` on a ${r.canvas} canvas` : ''}.${perfNote(r)}\nErrors while running: ${r.errors?.length ? r.errors.slice(-5).join(' | ') : 'none'}\n</how_it_is_running>\n\n${
     shot ? `A screenshot of it right now is in the file ${shot} - look at it first (with the Read tool).` : onAgy() ? 'There is no screenshot, so judge from the page above and how it runs.' : 'There is no screenshot, so judge from the files.'
   }`;
 }

@@ -48,7 +48,7 @@ addEventListener('resize', kitFit);`;
 const PRELUDE_3D = `// ---- kit (Build Buddy's: the scene, camera, lights, input, sounds and the loop - run([parts]))
 import * as THREE from 'three';
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.domElement.style.cssText = 'position:fixed;inset:0;display:block;touch-action:none';
 document.body.append(renderer.domElement);
 const canvas = renderer.domElement;
@@ -61,7 +61,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.position.set(6, 12, 5);
 scene.add(sun);
 let W = innerWidth, H = innerHeight;
-const kitFit = () => { W = innerWidth; H = innerHeight; renderer.setSize(W, H); camera.aspect = W / H; camera.updateProjectionMatrix(); };
+const kitFit = () => { W = innerWidth; H = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setSize(W, H); camera.aspect = W / H; camera.updateProjectionMatrix(); };
 kitFit();
 addEventListener('resize', kitFit);
 const kitRay = new THREE.Raycaster();`;

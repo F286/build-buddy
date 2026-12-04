@@ -1,8 +1,30 @@
 // The recording, turned up and as a WAV file (see packWav in app.js).
 onmessage = ({ data: { samples, gain, rate, port } }) => {
-  const buf = encodeWav(samples, gain, rate);
+  const buf = encodeWav(samples, robustGain(samples, gain, rate), rate);
   port.postMessage(buf, [buf]);
 };
+
+// A finger tap on the tablet glass creates a 10-20 ms full-scale spike (peak = 1.0) that would
+// otherwise keep gain at 1x and leave a quiet toddler voice unboosted. Compute gain from the peak
+// ignoring the loudest ~60 ms (3x 20 ms windows) so quiet voices still get turned up cleanly.
+function robustGain(samples, fallbackGain, rate) {
+  const win = Math.max(1, Math.round(rate / 50));
+  const n = Math.floor(samples.length / win);
+  if (n < 10) return fallbackGain;
+  const peaks = new Float32Array(n);
+  for (let w = 0; w < n; w++) {
+    let p = 0;
+    const end = (w + 1) * win;
+    for (let i = w * win; i < end; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > p) p = a;
+    }
+    peaks[w] = p;
+  }
+  peaks.sort();
+  const ref = Math.max(0.04, peaks[n - 4]);
+  return Math.max(fallbackGain, Math.min(16, 0.85 / ref));
+}
 
 function encodeWav(samples, gain, rate) {
   const buf = new ArrayBuffer(44 + samples.length * 2);

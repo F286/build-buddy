@@ -26,6 +26,7 @@ const state = {
   resumeKeep: null, // ...and this is the kid's progress to hand back when it returns
   sketch: null, // team mode's first look is on the stage: { html, kept } of what was there before
   buildEpoch: 0, // which build the stage is waiting for (New moves on from a build: see leaveBuild)
+  buildStop: null, // AbortController for the in-flight /api/build request
 };
 
 async function api(path, body) {
@@ -167,7 +168,14 @@ const LINES = {
 };
 const line = key => pick(LINES[key]);
 
-const voice = { queue: [], current: null, hideTimer: null, preparing: Promise.resolve(), said: 0, waiting: null };
+const voice = { queue: [], current: null, hideTimer: null, preparing: Promise.resolve(), said: 0, waiting: null, speaking: false, stoppedAt: 0 };
+// Tell the microphone worklet when Sparky is talking so its own voice never enters the preroll.
+function setSpeaking(on) {
+  if (voice.speaking === on) return;
+  voice.speaking = on;
+  if (!on) voice.stoppedAt = Date.now();
+  mic.nodes?.[1]?.port.postMessage({ type: 'speaking', on });
+}
 // The Android app calls this when the tablet voice has finished (or stopped) line `id`.
 window.bbSaid = id => {
   if (voice.waiting?.id !== id) return;
@@ -242,6 +250,7 @@ function hush() {
   voice.queue = [];
   if (voice.current?.stop) voice.current.stop();
   voice.current = null;
+  setSpeaking(false);
   window.speechSynthesis?.cancel();
   mood(null);
   buddySaid.hidden = true;
@@ -252,6 +261,7 @@ function nextLine() {
   const item = voice.queue.shift();
   if (!item) {
     voice.current = null;
+    setSpeaking(false);
     if (!micBtn.classList.contains('listening')) mood(state.busy ? 'thinking' : null);
     clearTimeout(voice.hideTimer);
     voice.hideTimer = setTimeout(() => {
@@ -267,6 +277,7 @@ function nextLine() {
   sleepTalk.textContent = item.caption;
   sleepTalk.hidden = !item.card;
   mood('talking');
+  setSpeaking(true);
   const line = { stop: null };
   voice.current = line;
   const finish = () => {
@@ -682,11 +693,14 @@ async function showSketch(html) {
   sfx.pop();
 }
 
-// New while something builds: the kid has moved on. The build finishes into the creation it was for,
-// out of sight and unheard (see `left` in build).
+// New while something builds: the kid has moved on. Clear the UI and queued requests for the old
+// page right away; POST /api/new stops the server build cleanly, and `newPending` serializes any
+// next request behind it so it never hits 409 busy or lands in the old project.
 function leaveBuild() {
   state.buildEpoch++;
   state.building = ''; // (asking for it again isn't a repeat any more)
+  state.queue = [];
+  showNext();
   stopBlocks();
   micBtn.classList.remove('thinking');
   if (!voice.current) mood(null);
@@ -705,17 +719,18 @@ async function build(body) {
 
   // If the AI hasn't said anything after a few seconds, fill the silence.
   let heardBack = false;
-  // (agy's quick voice takes 2 to 5 s: the filler waits a little longer for it.)
-  const filler = setTimeout(() => !heardBack && !body.fix && !timer.overtime && !left() && say(line('filler')), state.config?.lead === 'agy' ? 6000 : 4000);
+  // (agy's quick voice and cold-started tablet voice can take a little longer: avoid double-talking.)
+  const filler = setTimeout(() => !heardBack && !body.fix && !timer.overtime && !left() && say(line('filler')), state.config?.lead === 'agy' || TOUCH_ONLY ? 5500 : 4000);
 
   let result = null;
   let stalled = null;
+  const stop = new AbortController();
+  state.buildStop = stop;
   try {
     // (peeks: this app can run a page out of sight and send its picture back - see 'peek' below.
     // Not on a computer where taking that picture held everything up: see peeksTooSlow.)
     // (The server sends a line at least every 15 s while it builds; nothing for 45 s means it's
     // stuck, and the buttons mustn't stay locked: stop waiting - the server then stops building too.)
-    const stop = new AbortController();
     const heardFrom = () => (clearTimeout(stalled), (stalled = setTimeout(() => stop.abort(), 45000)));
     heardFrom();
     const res = await fetch('/api/build', { method: 'POST', headers: { 'content-type': 'application/json', 'x-kidbuild': '1' }, body: JSON.stringify({ ...body, peeks: !state.peeksTooSlow }), signal: stop.signal });
@@ -774,6 +789,7 @@ async function build(body) {
   } catch (err) {
     result = { type: 'error', message: err.message, busy: err.busy };
   }
+  if (state.buildStop === stop) state.buildStop = null;
   clearTimeout(stalled);
   // Try the team's page out of sight before it's shown, and if it crashes, have it repaired first,
   // so the kid never sees a page that crashes (a first look, if one is up, stays meanwhile).
@@ -890,7 +906,8 @@ function repeats(text, others) {
 }
 
 // `alt` is how the second speech listener heard it, when it heard something different.
-function heard(text, alt = '') {
+async function heard(text, alt = '') {
+  await newPending;
   if (state.timeUp) return;
   if (timer.overtime) return lastOne(text, alt);
   state.lastActivity = Date.now();
@@ -1087,11 +1104,10 @@ async function checkTeamBuild(projectId, version, { solo = false } = {}) {
   const run = ++checkRun;
   try {
     for (const polish of [false, ...Array((state.config.polishPasses ?? 1) + (solo ? 3 : 0)).fill(true)]) {
-      // Let it start up and draw for a moment, then send how it's running and a screenshot.
-      await sleep(1500);
-      // Something being built meanwhile (a crash fix, or what the kid said next): wait for it. If it
-      // makes a new version, that one gets its own check (and this one stops).
-      while (state.busy && run === checkRun) await sleep(1000);
+      // Let it start up, finish the tada animation, and warm up screenshots before measuring fps.
+      await sleep(2500);
+      // Something being built meanwhile (a crash fix, or what the kid said next), or screen hidden: wait for it.
+      while ((state.busy || document.hidden) && run === checkRun) await sleep(1000);
       if (run !== checkRun || state.project?.id !== projectId) return;
       if (!polish && !(state.project?.version >= version)) return;
       const v = state.project.version;
@@ -1377,6 +1393,7 @@ const mic = {
   speechMs: 0,
   silenceMs: 0,
   peak: 0,
+  quietTalkChunks: 0,
   transcribing: 0, // recordings being turned into words right now
   floor: 0.002,
   tail: null, // the short wait after the key is let go
@@ -1412,6 +1429,7 @@ async function initMic() {
     const source = audio.createMediaStreamSource(stream);
     source.connect(node).connect(silent).connect(audio.destination);
     node.port.onmessage = e => onWorklet(e.data);
+    if (voice.speaking) node.port.postMessage({ type: 'speaking', on: true });
     Object.assign(mic, { nodes: [source, node, silent], stream });
     mic.rate = audio.sampleRate;
     mic.ready = true;
@@ -1479,14 +1497,19 @@ function onSamples(frame) {
     mic.silenceMs += ms;
   }
   const elapsed = performance.now() - mic.startedAt;
+  // Count sustained quiet-speech chunks after the first 80 ms (ignoring the initial finger-tap thump)
+  // so quiet kid voices below the 0.03 loud ceiling still pass while single knocks are rejected.
+  if (elapsed >= 80 && rms >= 0.012) mic.quietTalkChunks++;
   // Any sound at all (a softer bar than "loud") after the early listen began: it missed something.
   // (Two batches running, ~40 ms: one click or rustle isn't a word.)
   mic.stirring = rms > Math.min(Math.max(0.0035, mic.floor * 2.2), 0.016) ? mic.stirring + 1 : 0;
   if (mic.early && mic.stirring >= 2) dropEarly();
-  if (mic.tapMode && mic.speechMs > 300 && mic.silenceMs > 500) listenEarly();
+  // Wait for an 800 ms pause (and keep it to clips under 8 s) so brief mid-sentence toddler pauses
+  // don't start an early decode that then stalls the real one on the tablet.
+  if (mic.tapMode && mic.speechMs > 300 && mic.silenceMs > 800 && elapsed < 8000) listenEarly();
   // Tapped instead of held: stop by itself when they pause (or never start talking).
   if (mic.tapMode && mic.speechMs > 300 && mic.silenceMs > 1400) stopListening();
-  else if (mic.tapMode && mic.speechMs < 150 && elapsed > 7000) stopListening();
+  else if (mic.tapMode && mic.speechMs <= 300 && elapsed > 7000 && mic.silenceMs > 1500) stopListening();
   else if (elapsed > 30000) stopListening();
 }
 
@@ -1539,6 +1562,8 @@ function pressTalk() {
     if (state.config.stt !== 'browser' && !mic.starting) initMic(); // (try again: it may be back)
     return say(line('noMic'));
   }
+  const interrupted = Boolean(voice.current);
+  const justSpoke = interrupted || Date.now() - voice.stoppedAt < 500;
   hush();
   resumeAudio();
   sfx.listen();
@@ -1546,8 +1571,8 @@ function pressTalk() {
   mood('listening');
   micBtn.classList.add('listening');
   const gen = ++mic.recGen;
-  Object.assign(mic, { recording: true, tapMode: false, startedAt: performance.now(), speechMs: 0, silenceMs: 0, peak: 0, early: null, triedEarly: 0, stirring: 0, chunks: [] });
-  mic.nodes?.[1]?.port.postMessage({ type: 'start', gen });
+  Object.assign(mic, { recording: true, tapMode: false, startedAt: performance.now(), speechMs: 0, silenceMs: 0, peak: 0, quietTalkChunks: 0, early: null, triedEarly: 0, stirring: 0, chunks: [] });
+  mic.nodes?.[1]?.port.postMessage({ type: 'start', gen, preroll: !justSpoke, skip: interrupted ? 5 : 0 });
   // The 30 s limit in onSamples needs sound to arrive; if the microphone stalls, this one still
   // stops listening, so the button can never stay stuck on "listening".
   clearTimeout(mic.safety);
@@ -1603,7 +1628,7 @@ async function stopListening() {
   }
 
   const heldMs = performance.now() - mic.startedAt;
-  const { peak, speechMs, chunks, early } = mic;
+  const { peak, quietTalkChunks, speechMs, chunks, early } = mic;
   mic.early = null;
   mic.chunks = [];
   // Until it's words, what they said counts as a request in progress (if the time limit runs
@@ -1611,7 +1636,7 @@ async function stopListening() {
   mic.transcribing++;
   let heardIt;
   try {
-    heardIt = await toWords(chunks, { heldMs, peak, speechMs, early });
+    heardIt = await toWords(chunks, { heldMs, peak, quietTalkChunks, speechMs, early });
   } finally {
     mic.transcribing--;
   }
@@ -1628,10 +1653,10 @@ async function stopListening() {
 }
 
 // What they said, as words: { text, alt }, or { silent: true }, or { muted: true }.
-async function toWords(chunks, { heldMs, peak, speechMs, early }) {
-  // Nothing but quiet: don't send it (whisper invents sentences from silence). If the sound
-  // system has the microphone muted, say so.
-  if (speechMs < 150 && peak < 0.05) {
+async function toWords(chunks, { heldMs, peak, quietTalkChunks, speechMs, early }) {
+  // Nothing but quiet (or an accidental <350 ms double-tap bump whose finger thump alone hit peak=1):
+  // don't send it (speech engines invent stray words from silence or a tap thump).
+  if ((heldMs < 350 && speechMs < 150) || (speechMs < 100 && quietTalkChunks < 3)) {
     const { muted } = await api('/api/mic').catch(() => ({}));
     return muted ? { muted: true } : { silent: true };
   }
@@ -1782,17 +1807,33 @@ onPress($('#undoBtn'), async () => {
   }
 });
 
-onPress($('#newBtn'), async () => {
+let startingNew = false;
+let newPending = Promise.resolve();
+onPress($('#newBtn'), () => {
+  if (startingNew) return;
   hush();
   if (!state.busy && !state.html && !state.project?.versions) return say(line('alreadyFresh'));
-  // (The stage is cleared at once: the server may take a moment while it's busy building.)
+  startingNew = true;
+  // (The stage clears at once; /api/new stops any in-flight server build cleanly, and heard() awaits
+  // newPending so a follow-up request never races the cancellation or lands in the old project.)
+  const oldStop = state.busy ? state.buildStop : null;
   if (state.busy) leaveBuild();
   state.sketch = null;
   showPage('');
   sfx.tada();
   say(line('freshPage'));
-  const r = await api('/api/new', {}).catch(() => ({}));
-  if (r.project) state.project = r.project;
+  newPending = (async () => {
+    try {
+      const r = await api('/api/new', {}).catch(() => ({}));
+      if (r.project) state.project = r.project;
+      // Fallback abort if the old fetch stream is still open after /api/new finished.
+      oldStop?.abort();
+      // Give the old build() microtask a brief turn to unwind and clear state.busy before heard() runs.
+      for (let i = 0; state.busy && i < 20; i++) await sleep(25);
+    } finally {
+      startingNew = false;
+    }
+  })();
 });
 
 onPress($('#galleryBtn'), openGallery);

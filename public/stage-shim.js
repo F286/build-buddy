@@ -172,25 +172,107 @@
     return { url, blank: px.every((v, i) => v === px[i % 4]) };
   }
 
+  // Briefly watch 2D/WebGL draw calls during inspect() only (zero overhead during normal play),
+  // so polishers see what makes a slow creation heavy instead of guessing.
+  function startDrawProbe() {
+    const c = { fill: 0, stroke: 0, dashed: 0, rect: 0, img: 0, text: 0, clip: 0, grad: 0, shadow: 0, filter: 0, gl: 0 };
+    const restore = [];
+    let restored = false;
+    const patch = (proto, name, fn) => {
+      if (!proto || typeof proto[name] !== 'function') return;
+      const orig = proto[name];
+      const wrapped = function (...a) {
+        if (!restored) fn.call(this);
+        return orig.apply(this, a);
+      };
+      proto[name] = wrapped;
+      restore.push(() => {
+        if (proto[name] === wrapped) proto[name] = orig;
+      });
+    };
+    const P = window.CanvasRenderingContext2D?.prototype;
+    if (P) {
+      const checkFx = ctx => {
+        if (ctx.shadowBlur > 0) c.shadow++;
+        if (ctx.filter && ctx.filter !== 'none') c.filter++;
+      };
+      patch(P, 'fill', function () { c.fill++; checkFx(this); });
+      patch(P, 'stroke', function () { c.stroke++; if (this.getLineDash?.().length) c.dashed++; checkFx(this); });
+      patch(P, 'fillRect', function () { c.rect++; checkFx(this); });
+      patch(P, 'strokeRect', function () { c.rect++; if (this.getLineDash?.().length) c.dashed++; checkFx(this); });
+      patch(P, 'drawImage', function () { c.img++; checkFx(this); });
+      patch(P, 'fillText', function () { c.text++; checkFx(this); });
+      patch(P, 'strokeText', function () { c.text++; checkFx(this); });
+      patch(P, 'clip', function () { c.clip++; });
+      patch(P, 'createLinearGradient', function () { c.grad++; });
+      patch(P, 'createRadialGradient', function () { c.grad++; });
+    }
+    for (const GL of [window.WebGLRenderingContext?.prototype, window.WebGL2RenderingContext?.prototype]) {
+      if (!GL) continue;
+      for (const m of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+        patch(GL, m, () => { c.gl++; });
+      }
+    }
+    return frames => {
+      if (!restored) {
+        restored = true;
+        for (let i = restore.length - 1; i >= 0; i--) restore[i]();
+      }
+      if (!frames) return '';
+      const pf = n => Math.round(n / frames);
+      const total2d = pf(c.fill + c.stroke + c.rect + c.img + c.text);
+      const parts = [];
+      if (total2d > 0) {
+        const detail = [
+          pf(c.fill) && `${pf(c.fill)} fill`,
+          pf(c.stroke) && `${pf(c.stroke)} stroke`,
+          pf(c.dashed) && `${pf(c.dashed)} dashed`,
+          pf(c.rect) && `${pf(c.rect)} rect`,
+          pf(c.img) && `${pf(c.img)} drawImage`,
+          pf(c.text) && `${pf(c.text)} text`,
+          pf(c.clip) && `${pf(c.clip)} clip`,
+          pf(c.grad) && `${pf(c.grad)} new gradients`,
+          pf(c.shadow) && `${pf(c.shadow)} shadowBlur`,
+          pf(c.filter) && `${pf(c.filter)} ctx.filter`,
+        ].filter(Boolean);
+        parts.push(detail.length ? `~${total2d} 2D draws/frame (${detail.join(', ')})` : `~${total2d} 2D draws/frame`);
+      }
+      if (pf(c.gl) > 0) parts.push(`~${pf(c.gl)} WebGL draws/frame`);
+      return parts.join('; ');
+    };
+  }
+
   // ---- A look at how the page is running, for the checker and the overwatch: frame rate,
-  // errors, kept values, and a small screenshot. If the screenshot takes more than 2 s (a page
-  // that's very slow to paint), the report goes without it rather than not at all.
+  // per-frame drawing counts, errors, kept values, and a small screenshot. If the screenshot takes
+  // more than 2 s (a page that's very slow to paint), the report goes without it rather than not at all.
+  let inspecting = null;
+  let inspected = false;
+  let warmupTimer = null;
   function inspect() {
+    if (inspecting) return inspecting;
+    inspected = true;
+    clearTimeout(warmupTimer);
     let frames = 0;
     const t0 = performance.now();
-    return new Promise(done => {
-      const tick = now => {
-        frames++;
-        if (now - t0 < 1000) return requestAnimationFrame(tick);
+    const finishProbe = startDrawProbe();
+    inspecting = new Promise(done => {
+      let settled = false;
+      const finish = (now, timedOut = false) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(safety);
+        const draw = finishProbe(frames);
+        const elapsed = Math.max(1, now - t0);
         const canvas = [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0];
         const out = {
-          fps: Math.round((frames * 1000) / (now - t0)),
+          fps: !timedOut && frames && !document.hidden ? Math.round((frames * 1000) / elapsed) : null,
           idleSec: Math.round((now - lastInput) / 1000),
           errors: errors.slice(),
           keep: copy(kept),
           elements: document.getElementsByTagName('*').length,
           text: (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 300),
           canvas: canvas ? `${canvas.width}x${canvas.height}` : '',
+          ...(draw && { draw }),
         };
         Promise.race([snapshot(), new Promise(r => setTimeout(r, 2000))])
           .then(shot => {
@@ -201,8 +283,17 @@
           .catch(() => {})
           .then(() => done(out));
       };
+      // Ensure prototype wrappers are always restored even if rAF pauses (e.g. tab hidden).
+      const safety = setTimeout(() => finish(performance.now(), true), 2500);
+      const tick = now => {
+        if (settled) return;
+        frames++;
+        if (now - t0 < 1000) return requestAnimationFrame(tick);
+        finish(now, false);
+      };
       requestAnimationFrame(tick);
-    });
+    }).finally(() => (inspecting = null));
+    return inspecting;
   }
 
   // Space and Enter belong to the app (talk / type), so the page never sees them.
@@ -342,8 +433,9 @@
 
   // Warm up the screenshot machinery with a tiny practice shot soon after the page starts: the
   // first real one would otherwise make the game stutter for a moment when the overwatch looks.
-  addEventListener('load', () =>
-    setTimeout(() => requestAnimationFrame(() => {
+  addEventListener('load', () => {
+    if (inspected || inspecting) return;
+    warmupTimer = setTimeout(() => requestAnimationFrame(() => {
       const canvas = document.querySelector('canvas');
       if (!canvas?.width) return;
       createImageBitmap(canvas, { resizeWidth: 4, resizeHeight: 4 })
@@ -355,6 +447,6 @@
           return practice.convertToBlob({ type: 'image/jpeg' });
         })
         .catch(() => {});
-    }), 1500),
-  );
+    }), 800);
+  });
 })();
