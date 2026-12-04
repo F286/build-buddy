@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { config, DATA, ROOT, fastIn, deviceNote, touchOnly } from './config.mjs';
+import { config, DATA, ROOT, fastIn, deviceNote, buildNote, touchOnly } from './config.mjs';
 import * as usage from './usage.mjs';
 import { findBin, run, installed, leadBrain, isQuitting, giveWay } from './bins.mjs';
 import * as store from './store.mjs';
@@ -215,7 +215,7 @@ const backends = {
     const args = [
       '-p', '--safe-mode', '--tools', tools, '--strict-mcp-config', '--no-session-persistence',
       '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-      '--system-prompt', system + deviceNote(),
+      '--system-prompt', system + buildNote(),
     ];
     if (tools) args.push('--permission-prompts', 'none'); // read-only tools only, never ask
     if (model || c.model) args.push('--model', model || c.model);
@@ -578,7 +578,7 @@ export function agyVoice({ history, text, alt, title, wantDone = false }, sayNow
 // it started writing.
 export function agyHelper({ system, prompt, onText, signal, timeoutSec = 150, stallSec }) {
   const c = config().agy;
-  const content = `${system}${deviceNote()}\n\nDo not use any tools, run any commands or touch any files - just answer with your code.\n\n---\n\n${prompt}`;
+  const content = `${system}${buildNote()}\n\nDo not use any tools, run any commands or touch any files - just answer with your code.\n\n---\n\n${prompt}`;
   return askAgy(c.helperModel || c.model || '', content, { onText, signal, timeoutSec, stallSec }).then(text => ({ text }));
 }
 

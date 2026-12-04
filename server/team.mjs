@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { spawn, execFile } from 'node:child_process';
-import { config, helperSpeed, fastIn, runsFastMode, deviceNote, choppyBelow } from './config.mjs';
+import { config, helperSpeed, fastIn, runsFastMode, buildNote, choppyBelow } from './config.mjs';
 import * as usage from './usage.mjs';
 import { findBin, leadBrain, isQuitting, giveWay } from './bins.mjs';
 import * as store from './store.mjs';
@@ -362,7 +362,7 @@ function claudeArgs(name, system, tools = '') {
   const args = [
     '-p', '--safe-mode', '--tools', tools, '--strict-mcp-config', '--no-session-persistence',
     '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-    '--system-prompt', system + deviceNote(),
+    '--system-prompt', system + buildNote(),
   ];
   if (tools) args.push('--permission-prompts', 'none'); // read-only tools only, never ask
   if (r.model) args.push('--model', r.model);

@@ -85,10 +85,13 @@ public class MainActivity extends Activity {
     // it gets (Bridge.touched); two taps in a row that never arrive mean it's jammed, and the page is
     // loaded again - the same creation, with the kid's progress (bbUnfreeze in app.js).
     private volatile long lastHeard = 0;
+    // (Armed only once this page has said it got a tap: a page that never tells - an error page, one
+    // still starting, an older Build Buddy on a computer - must not be loaded again and again.)
+    private volatile boolean armed = false;
     private int unheard = 0;
     private long lastUnfreeze = 0;
     private void checkHeard(long downAt) {
-        if (!showingPage || web == null) return;
+        if (!showingPage || web == null || !armed) return;
         if (lastHeard >= downAt - 100) { unheard = 0; return; }
         if (++unheard < 2) return;
         unheard = 0;
@@ -330,6 +333,9 @@ public class MainActivity extends Activity {
             web.addJavascriptInterface(new Bridge(), "BuildBuddyTablet");
             web.setWebViewClient(new WebViewClient() {
                 @Override
+                public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) { armed = false; unheard = 0; }
+
+                @Override
                 public void onPageFinished(WebView view, String url) {
                     if (url.startsWith(pageUrl())) waitingSince = 0;
                     view.evaluateJavascript(TABLET_JS, null);
@@ -506,7 +512,7 @@ public class MainActivity extends Activity {
                 if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) said(id);
             }, () -> said(id)));
         }
-        @JavascriptInterface public void touched() { lastHeard = System.currentTimeMillis(); }
+        @JavascriptInterface public void touched() { lastHeard = System.currentTimeMillis(); armed = true; }
         @JavascriptInterface public void hush() { ui.post(() -> { if (tts != null) tts.stop(); }); }
         // English voices, as "name|locale|quality" lines, best first, for the grown-up panel.
         @JavascriptInterface public String voiceList() {
@@ -799,17 +805,6 @@ public class MainActivity extends Activity {
     private boolean barsWatched = false;
     private final Runnable rehide = () -> { if (showingPage && hasWindowFocus()) hideBars(); };
 
-    // Steady speed while a creation is on screen: Android lowers the processor's and graphics' clocks
-    // when nobody is touching the screen, and a busy scene then slips under 60 frames per second
-    // (55-56 untouched against 60 while being tapped, on a Fire HD 8). Where the tablet offers it,
-    // sustained performance mode keeps the clocks steady instead.
-    private void steadySpeed(boolean on) {
-        try {
-            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
-            if (Build.VERSION.SDK_INT >= 24 && pm != null && pm.isSustainedPerformanceModeSupported()) getWindow().setSustainedPerformanceMode(on);
-        } catch (Exception ignored) {}
-    }
-
     private void hideBars() {
         if (!barsWatched) {
             barsWatched = true;
@@ -888,7 +883,7 @@ public class MainActivity extends Activity {
             web.onResume();
             web.evaluateJavascript("window.bbAway && bbAway(false)", null);
         }
-        if (showingPage) { hideBars(); pin(); steadySpeed(true); }
+        if (showingPage) { hideBars(); pin(); }
     }
 
     @Override

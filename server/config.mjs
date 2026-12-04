@@ -343,17 +343,20 @@ export function touchOnly() {
 
 // Below this many frames per second the checkers make each frame lighter: 30 on a computer, but
 // on the tablet anything short of a steady 60 shows (see TABLET_SPEED).
-export const choppyBelow = () => (touchOnly() ? 57 : 30);
+export const choppyBelow = () => 30; // (57 on the tablet was tried: rebuilds didn't get faster, only more swaps)
 
 export function deviceNote() {
   if (!touchOnly()) return '';
-  return `\n\nThis kid uses a touchscreen tablet: there is no keyboard and no mouse. Whatever you build must be played entirely by tapping, holding and dragging with a finger (big targets, nothing that needs hovering), and when you tell the kid how to play, talk only about tapping, holding and dragging - never about keys, arrow keys, clicking or the mouse. (The arrow keys can still work, but never mention them.)` + TABLET_SPEED;
+  return `\n\nThis kid uses a touchscreen tablet: there is no keyboard and no mouse. Whatever you build must be played entirely by tapping, holding and dragging with a finger (big targets, nothing that needs hovering), and when you tell the kid how to play, talk only about tapping, holding and dragging - never about keys, arrow keys, clicking or the mouse. (The arrow keys can still work, but never mention them.)`;
 }
+
+// For the AIs that write code: how to draw for the tablet's graphics.
+export const buildNote = () => (touchOnly() ? deviceNote() + TABLET_SPEED : deviceNote());
 
 // The tablet's graphics are far weaker than a laptop's: measured on a Fire HD 8, what limits a busy
 // canvas scene is how many things it draws each frame, not how big (drawing it at half the pixels
 // changed nothing; a Christmas scene with ~40 drawn things per house sat at 55-58 frames per second).
-// The same picture drawn with fewer drawing calls runs at 60.
+// Drawing the same picture with fewer calls is what can help.
 const TABLET_SPEED = `
 
 Its graphics are slow - about a tenth of a laptop's - and it must still run at a steady 60 frames per second. What slows it down is how many separate things you draw every frame, not their size. Keep the look, draw it with fewer calls:

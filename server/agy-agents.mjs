@@ -16,7 +16,7 @@
 // the overwatch), it's handed the page as it is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, fastIn, fastEver, deviceNote, touchOnly } from './config.mjs';
+import { config, fastIn, fastEver, buildNote, touchOnly } from './config.mjs';
 import * as store from './store.mjs';
 import { buddyIntro, talkingRules, worldRules, buildingRules, pickLook, parseReply, applyLineEdits, field, log, isBusy, WORK_DIR, AgySession, askAgy, agyHelper, agyVoice, keepAgyWarm } from './ai.mjs';
 import { Session } from './solo.mjs';
@@ -221,7 +221,7 @@ ${worldRules()}
 ${buildingRules()}
 
 # This creation
-${asked ? `The kid asked for: "${asked}"` : ''}${latest ? `\nThen they said: "${latest}"` : ''}${look ? `\nThe look: ${look}.` : ''}${freshLook ? `\n(If the lead is making a fresh new page instead, its look is: ${freshLook}.)` : ''}${deviceNote()}
+${asked ? `The kid asked for: "${asked}"` : ''}${latest ? `\nThen they said: "${latest}"` : ''}${look ? `\nThe look: ${look}.` : ''}${freshLook ? `\n(If the lead is making a fresh new page instead, its look is: ${freshLook}.)` : ''}${buildNote()}
 `;
 }
 
@@ -379,7 +379,7 @@ function dropSpare() {
 
 function sessionArgs() {
   const r = lead();
-  const args = ['-p', '--safe-mode', '--tools', 'Agent,Read,Write,Edit', '--permission-mode', 'acceptEdits', '--permission-prompts', 'none', '--strict-mcp-config', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--system-prompt', leadSystem() + deviceNote()];
+  const args = ['-p', '--safe-mode', '--tools', 'Agent,Read,Write,Edit', '--permission-mode', 'acceptEdits', '--permission-prompts', 'none', '--strict-mcp-config', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--system-prompt', leadSystem() + buildNote()];
   if (r.model) args.push('--model', r.model);
   if (r.effort) args.push('--effort', r.effort);
   // (Started in fast mode if any phase is to be fast: each turn then runs at its own phase's speed.)
@@ -737,7 +737,7 @@ async function agyFastChange({ page, history, text, alt, look, last, p, w, s, se
     'Output ONLY 1 to 3 @L<line>+ or @L<start>-<end> edit blocks ending with @END (500-1,050 chars total).',
   ].filter(Boolean).join('\n\n');
   const sys = agyChangeSystem();
-  const content = `${sys}${deviceNote()}\n\n---\n\n${changePrompt}`;
+  const content = `${sys}${buildNote()}\n\n---\n\n${changePrompt}`;
   const model = lead().model;
   let chars = 0;
   const progress = (n = 0) => {

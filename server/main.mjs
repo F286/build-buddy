@@ -321,6 +321,11 @@ const routes = {
 
   // A fix from the team's checker or polisher, or the overwatch, threw errors when the app tried
   // it out of sight: take it back, so the creation stays as it was.
+  // The tablet app loaded the page again because taps stopped reaching it (see bbUnfreeze in app.js).
+  'POST /api/unfroze': async () => {
+    ai.log('UNFREEZE taps stopped reaching the page: it was loaded again');
+    return { ok: true };
+  },
   'POST /api/drop-fix': async req => {
     const { projectId, version, error } = await readJson(req);
     const p = store.currentProject();

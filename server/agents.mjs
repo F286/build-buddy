@@ -16,7 +16,7 @@
 // the overwatch), it's handed the page as it is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, helperSpeed, fastIn, fastEver, deviceNote, choppyBelow } from './config.mjs';
+import { config, helperSpeed, fastIn, fastEver, buildNote, choppyBelow } from './config.mjs';
 import * as store from './store.mjs';
 import { buddyIntro, talkingRules, worldRules, buildingRules, pickLook, parseReply, field, log, isBusy, WORK_DIR } from './ai.mjs';
 import { Session } from './solo.mjs';
@@ -211,7 +211,7 @@ ${worldRules()}
 ${buildingRules()}
 
 # This creation
-${asked ? `The kid asked for: "${asked}"` : ''}${latest ? `\nThen they said: "${latest}"` : ''}${look ? `\nThe look: ${look}.` : ''}${freshLook ? `\n(If the lead is making a fresh new page instead, its look is: ${freshLook}.)` : ''}${deviceNote()}
+${asked ? `The kid asked for: "${asked}"` : ''}${latest ? `\nThen they said: "${latest}"` : ''}${look ? `\nThe look: ${look}.` : ''}${freshLook ? `\n(If the lead is making a fresh new page instead, its look is: ${freshLook}.)` : ''}${buildNote()}
 `;
 }
 
@@ -441,7 +441,7 @@ let session = null;
 // to work in the creation's files and hand work to subagents, its instructions, and how it runs.
 // fast: started in fast mode (each turn then runs at its own phase's speed: solo.mjs Session).
 function teamArgs({ system, model, effort, fast, args }) {
-  const all = ['-p', '--safe-mode', '--tools', 'Agent,Read,Write,Edit', '--permission-mode', 'acceptEdits', '--permission-prompts', 'none', '--strict-mcp-config', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--system-prompt', system + deviceNote()];
+  const all = ['-p', '--safe-mode', '--tools', 'Agent,Read,Write,Edit', '--permission-mode', 'acceptEdits', '--permission-prompts', 'none', '--strict-mcp-config', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--system-prompt', system + buildNote()];
   if (model) all.push('--model', model);
   if (effort) all.push('--effort', effort);
   if (fast) all.push('--settings', JSON.stringify({ fastMode: true }));

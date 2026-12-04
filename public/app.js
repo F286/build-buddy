@@ -460,6 +460,7 @@ window.bbUnfreeze = async () => {
   try {
     sessionStorage.setItem('unfrozen', JSON.stringify({ at: Date.now(), projectId: state.project?.id, keep }));
   } catch {}
+  await Promise.race([api('/api/unfroze', {}).catch(() => {}), sleep(500)]); // (written in the log)
   location.reload();
 };
 
@@ -478,7 +479,10 @@ function askPage(type, timeoutMs) {
 // Put a new version of the same creation on the stage without losing the kid's progress: grab
 // the latest KB.keep values from the running page and hand them to the new one.
 async function swapPage(html, { continues = true } = {}) {
+  const was = state.project?.id, wasVersion = state.project?.version;
   await fingersOff();
+  // (Something else came on meanwhile - another creation, or a newer version: this one is old.)
+  if (state.project?.id !== was || state.project?.version !== wasVersion) return;
   const projectId = state.project?.id;
   let keep = null;
   if (continues && state.html) {
@@ -642,8 +646,10 @@ function stopBlocks() {
 
 // Team mode's first look at something new: a quick sketch of it, on the stage within seconds and
 // playable until the team's version replaces it. It's never saved, and nothing in it gets fixed.
-function showSketch(html) {
+async function showSketch(html) {
   if (state.timeUp || !html) return;
+  await fingersOff();
+  if (state.timeUp || !state.busy) return; // (the real thing came first)
   state.sketch ??= { html: state.html, kept: state.kept };
   showPage(html);
   state.kept = state.sketch.kept; // the kid's progress belongs to the real creation
@@ -759,6 +765,7 @@ async function build(body) {
   state.sketch = null;
   // The first look goes away: replaced by the real thing below, or by what was there before.
   if (sketch && !result?.html) {
+    await fingersOff();
     showPage(sketch.html, { restore: sketch.kept?.keep ? { keep: sketch.kept.keep } : null });
     state.kept = sketch.kept;
   }
