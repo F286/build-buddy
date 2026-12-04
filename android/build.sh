@@ -35,5 +35,7 @@ cp build/base.apk build/unsigned.apk
 KS=${KEYSTORE:-$PWD/buildbuddy.keystore}
 [ -f "$KS" ] || "$J/keytool" -genkeypair -keystore "$KS" -storepass buildbuddy -keypass buildbuddy -alias buildbuddy \
   -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Build Buddy" >/dev/null 2>&1
-"$J/java" -jar "$BT/lib/apksigner.jar" sign --ks "$KS" --ks-pass pass:buildbuddy --ks-key-alias buildbuddy --out build/BuildBuddy.apk build/aligned.apk
+# (--v4-signing-enabled false: skip the .idsig file so `adb install -r` never uses incremental
+# install, which can roll back and remove the app if the 700 MB runtime asset isn't streamed.)
+"$J/java" -jar "$BT/lib/apksigner.jar" sign --v4-signing-enabled false --ks "$KS" --ks-pass pass:buildbuddy --ks-key-alias buildbuddy --out build/BuildBuddy.apk build/aligned.apk
 echo "built $(pwd)/build/BuildBuddy.apk"

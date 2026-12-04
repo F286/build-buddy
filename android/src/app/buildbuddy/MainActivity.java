@@ -89,13 +89,14 @@ public class MainActivity extends Activity {
     // still starting, an older Build Buddy on a computer - must not be loaded again and again.)
     private volatile boolean armed = false;
     private int unheard = 0;
-    private long lastUnfreeze = 0;
-    private void checkHeard(long downAt) {
-        if (!showingPage || web == null || !armed) return;
-        if (lastHeard >= downAt - 100) { unheard = 0; return; }
+    private int pageGen = 0;
+    private long lastUnfreeze = -5000;
+    private void checkHeard(long downAt, int gen) {
+        if (gen != pageGen || !showingPage || web == null || !armed) return;
+        if (lastHeard >= downAt - 50) { unheard = 0; return; }
         if (++unheard < 2) return;
         unheard = 0;
-        long now = System.currentTimeMillis();
+        long now = android.os.SystemClock.uptimeMillis();
         if (now - lastUnfreeze < 5000) return; // (just did: let the page come back first)
         lastUnfreeze = now;
         android.util.Log.w("BuildBuddy", "taps aren't reaching the page: loading it again");
@@ -106,8 +107,9 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
         if (showingPage && e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-            final long downAt = System.currentTimeMillis();
-            ui.postDelayed(() -> checkHeard(downAt), 1500);
+            final long downAt = android.os.SystemClock.uptimeMillis();
+            final int gen = pageGen;
+            ui.postDelayed(() -> checkHeard(downAt, gen), 1500);
             float zone = 90 * getResources().getDisplayMetrics().density;
             int w = getWindow().getDecorView().getWidth();
             int corner = e.getY() > zone ? -1 : e.getX() < zone ? 0 : e.getX() > w - zone ? 1 : -1;
@@ -167,6 +169,8 @@ public class MainActivity extends Activity {
         if (starting) return;
         starting = true;
         showingPage = false;
+        unheard = 0;
+        pageGen++;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
@@ -216,6 +220,8 @@ public class MainActivity extends Activity {
 
     private void showProblem(String text) {
         showingPage = false;
+        unheard = 0;
+        pageGen++;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(60, 40, 60, 40);
@@ -333,7 +339,7 @@ public class MainActivity extends Activity {
             web.addJavascriptInterface(new Bridge(), "BuildBuddyTablet");
             web.setWebViewClient(new WebViewClient() {
                 @Override
-                public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) { armed = false; unheard = 0; }
+                public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) { armed = false; unheard = 0; pageGen++; }
 
                 @Override
                 public void onPageFinished(WebView view, String url) {
@@ -351,6 +357,9 @@ public class MainActivity extends Activity {
                 @Override
                 public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                     if (view == web) {
+                        armed = false;
+                        unheard = 0;
+                        pageGen++;
                         web = null;
                         try { view.destroy(); } catch (Exception ignored) {}
                         ui.postDelayed(() -> { if (showingPage) showPage(); }, 500);
@@ -466,6 +475,8 @@ public class MainActivity extends Activity {
 
     private void showMicHelp() {
         showingPage = false;
+        unheard = 0;
+        pageGen++;
         unpin(); // (it opens the tablet's settings)
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -512,7 +523,7 @@ public class MainActivity extends Activity {
                 if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) said(id);
             }, () -> said(id)));
         }
-        @JavascriptInterface public void touched() { lastHeard = System.currentTimeMillis(); armed = true; }
+        @JavascriptInterface public void touched() { lastHeard = android.os.SystemClock.uptimeMillis(); armed = true; }
         @JavascriptInterface public void hush() { ui.post(() -> { if (tts != null) tts.stop(); }); }
         // English voices, as "name|locale|quality" lines, best first, for the grown-up panel.
         @JavascriptInterface public String voiceList() {
@@ -578,6 +589,8 @@ public class MainActivity extends Activity {
 
     private void showSettings(String note) {
         showingPage = false;
+        unheard = 0;
+        pageGen++;
         unpin(); // (a grown-up is here: they may need to leave, e.g. to the Wi-Fi settings)
         // (Full screen, the on-screen keyboard would cover the fields: settings show the bars.)
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
@@ -867,6 +880,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        unheard = 0;
+        pageGen++;
         if (web != null) {
             // The page lets go of the microphone while the app is away (an always-open microphone in the
             // background once crashed the tablet's audio), and opens it again on the way back.

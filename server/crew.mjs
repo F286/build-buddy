@@ -24,7 +24,7 @@
 // screenshots of it and grows and polishes it in the same session; the kid's changes go to it too.
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, fastIn, fastEver, deviceNote } from './config.mjs';
+import { config, fastIn, fastEver, buildNote } from './config.mjs';
 import * as store from './store.mjs';
 import { buddyIntro, talkingRules, worldRules, buildingRules, pickLook, parseReply, field, log, isBusy, WORK_DIR } from './ai.mjs';
 import { Session } from './solo.mjs';
@@ -274,7 +274,7 @@ let session = null;
 
 function sessionArgs() {
   const r = lead();
-  const args = ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--system-prompt', leadSystem() + deviceNote()];
+  const args = ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--system-prompt', leadSystem() + buildNote()];
   if (r.model) args.push('--model', r.model);
   if (r.effort) args.push('--effort', r.effort);
   // (Started in fast mode if any phase is to be fast: each turn then runs at its own phase's speed.)

@@ -751,7 +751,9 @@ html.touch #micBtn.thinking { box-shadow: 0 5px 0 #6d3fd6; }
 html.touch #micBtn.nomic { box-shadow: 0 5px 0 #6b7099; }
 html.touch .buddy { width: 50px; height: 52px; }
 html.touch .side { gap: 14px; }
-html.touch #stage { border-radius: 0 0 20px 20px; }
+/* Square edge into the dock on the tablet: a rounded clip mask over the full-screen canvas costs
+   ~2-3 fps on a Fire HD 8 every frame (measured: 52.5 -> 55.2 fps on a busy scene). */
+html.touch #stage { border-radius: 0; }
 
 /* The grown-ups' panel: the everyday choices on one screen, the rest folded under "More settings". */
 .panel .more { border-top: 2px solid #e6e8f4; padding-top: 12px; }

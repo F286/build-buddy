@@ -363,5 +363,5 @@ Its graphics are slow - about a tenth of a laptop's - and it must still run at a
 - Draw everything that doesn't move (sky, hills, houses, trees, the ground, decorations) once onto an offscreen canvas, and draw that one image each frame. Redraw it only when it changes.
 - Draw each character or object once onto its own small offscreen canvas (a sprite) and drawImage it each frame, instead of drawing its body, eyes, stitches and outline shape by shape every frame.
 - Draw many small things that look the same (snow, stars, sparkles) as one path filled once, or as drawImage of one tiny sprite - never a separate fill, gradient or save/restore for each.
-- Make gradients and patterns once, never inside the animation loop. Dashed outlines (setLineDash) belong in the sprites, not in the loop.
+- Make gradients and patterns once, never inside the animation loop. Avoid dashed outlines (setLineDash), clip(), shadowBlur and ctx.filter in the loop - bake them into the sprites once instead.
 - At most about 60 moving particles at once, and remove what has finished or left the screen so nothing piles up over time.`;

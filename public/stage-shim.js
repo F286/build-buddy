@@ -34,10 +34,21 @@
   // tablet's touch handling), and it watches for taps that never arrive here.
   if (!trial) {
     const down = new Set();
-    const tell = d => parent.postMessage({ kidbuild: true, type: 'fingers', n: down.size, down: d }, '*');
-    addEventListener('pointerdown', e => (down.add(e.pointerId), tell(true)), { capture: true, passive: true });
+    let movedAt = 0;
+    const tell = d => post({ type: 'fingers', n: down.size, down: d });
+    addEventListener('pointerdown', e => (down.add(e.pointerId), (movedAt = performance.now()), tell(true)), { capture: true, passive: true });
+    // Keep the app aware while a long drag is still moving (so it doesn't think the lift was missed).
+    addEventListener('pointermove', () => {
+      if (!down.size) return;
+      const now = performance.now();
+      if (now - movedAt >= 1000) {
+        movedAt = now;
+        tell(false);
+      }
+    }, { capture: true, passive: true });
     for (const type of ['pointerup', 'pointercancel'])
       addEventListener(type, e => (down.delete(e.pointerId), tell(false)), { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => document.hidden && down.size && (down.clear(), tell(false)));
   }
   delete window.__kbRestore;
   const plain = v => v && typeof v === 'object' && !Array.isArray(v);

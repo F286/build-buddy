@@ -353,7 +353,7 @@ function wrap(html, restore) {
 // back up, once. Seconds with something over the stage, a build or listening don't count. What
 // each version of each creation needed is remembered, so it starts there next time.
 const sharpness = (() => {
-  const LEVELS = [1, 0.85, 0.7, 0.55];
+  const LEVELS = [1, 0.7, 0.55];
   let i = 0, top = 0, recent = [], fast = 0, climbed = false, key = '', trial = null, fixed = false;
   const apply = () => tellPage({ type: 'density', ratio: LEVELS[i] });
   const save = () => {
@@ -366,7 +366,7 @@ const sharpness = (() => {
     level: () => LEVELS[i],
     // a new page on the stage: start where this creation ran smoothly before
     start(id, version) {
-      key = TOUCH_ONLY && id ? `density:${id}:${version}` : '';
+      key = TOUCH_ONLY && id ? `density2:${id}:${version}` : '';
       let was = null;
       try {
         was = key && JSON.parse(localStorage.getItem(key) || 'null');
@@ -423,7 +423,9 @@ function showPage(html, { restore = null } = {}) {
   state.pageErrors = [];
   state.loadedAt = Date.now();
   state.restoredAt = restore ? Date.now() : 0;
-  if (!restore) state.kept = null;
+  fingers = 0; // (the previous page is gone: its finger lifts won't arrive)
+  if (restore?.keep) state.kept = { projectId: state.project?.id, keep: restore.keep };
+  else if (!restore) state.kept = null;
   $('#welcome').hidden = Boolean(state.html);
   sharpness.start(state.project?.id, state.project?.version);
   void frame.offsetWidth; // make sure the frame has its real size before the page starts
@@ -443,11 +445,18 @@ function showPage(html, { restore = null } = {}) {
 // again (reproduced on Android's WebView 145: every tap after it is lost, the game's and the app's) -
 // so a new version waits for the fingers to lift. (If it ever jams anyway: see bbUnfreeze.)
 let fingers = 0, fingersAt = 0;
-async function fingersOff() {
-  const since = Date.now();
-  // (A lift the page never told about mustn't hold things up forever: 20 s at most.)
-  while (fingers > 0 && Date.now() - fingersAt < 20000 && Date.now() - since < 20000) await sleep(100);
-  if (Date.now() - fingersAt < 250) await sleep(250); // (just lifted: let the touch finish)
+const fingersQuiet = () => (fingers === 0 || Date.now() - fingersAt >= 20000) && Date.now() - fingersAt >= 250;
+async function fingersOff(maxWaitMs = 20000) {
+  const until = Date.now() + maxWaitMs;
+  // Wait until no finger is down and at least 250 ms after the last lift, re-checked after the
+  // pause so rapid tapping can't land a new finger right before the swap. (A lift the page never
+  // told about expires after 20 s without movement; maxWaitMs caps how long a build waits.)
+  while (!fingersQuiet() && Date.now() < until) {
+    const left = until - Date.now();
+    const wait = fingers > 0 && Date.now() - fingersAt < 20000 ? 80 : Math.max(20, 250 - (Date.now() - fingersAt));
+    await sleep(Math.min(wait, left));
+  }
+  return fingersQuiet();
 }
 
 // The tablet app noticed taps that never reached the page (the touch handling jammed): load the page
@@ -455,13 +464,20 @@ async function fingersOff() {
 window.bbUnfreeze = async () => {
   if (window.__unfreezing) return;
   window.__unfreezing = true;
-  let keep = null;
-  if (state.html) keep = (await askPage('keep?', 300))?.keep ?? (state.kept?.projectId === state.project?.id ? state.kept.keep : null);
   try {
-    sessionStorage.setItem('unfrozen', JSON.stringify({ at: Date.now(), projectId: state.project?.id, keep }));
-  } catch {}
-  await Promise.race([api('/api/unfroze', {}).catch(() => {}), sleep(500)]); // (written in the log)
-  location.reload();
+    let keep = null;
+    if (state.sketch) {
+      keep = state.sketch.kept?.projectId === state.project?.id ? state.sketch.kept.keep : null;
+    } else if (state.html) {
+      keep = (await askPage('keep?', 300))?.keep ?? (state.kept?.projectId === state.project?.id ? state.kept.keep : null);
+    }
+    try {
+      sessionStorage.setItem('unfrozen', JSON.stringify({ at: Date.now(), projectId: state.project?.id, keep }));
+    } catch {}
+    await Promise.race([api('/api/unfroze', {}).catch(() => {}), sleep(500)]); // (written in the log)
+  } finally {
+    location.reload();
+  }
 };
 
 // Ask the page something and wait (briefly) for its answer.
@@ -478,18 +494,27 @@ function askPage(type, timeoutMs) {
 
 // Put a new version of the same creation on the stage without losing the kid's progress: grab
 // the latest KB.keep values from the running page and hand them to the new one.
-async function swapPage(html, { continues = true } = {}) {
+async function swapPage(html, { continues = true, maxWaitMs = 20000, guard = null, beforeShow = null } = {}) {
   const was = state.project?.id, wasVersion = state.project?.version;
-  await fingersOff();
-  // (Something else came on meanwhile - another creation, or a newer version: this one is old.)
-  if (state.project?.id !== was || state.project?.version !== wasVersion) return;
-  const projectId = state.project?.id;
+  const still = () => state.project?.id === was && state.project?.version === wasVersion && (!guard || guard());
+  const deadline = Date.now() + maxWaitMs;
   let keep = null;
-  if (continues && state.html) {
-    const fresh = await askPage('keep?', 300);
-    keep = fresh?.keep ?? (state.kept?.projectId === projectId ? state.kept.keep : null);
+  for (;;) {
+    await fingersOff(Math.max(0, deadline - Date.now()));
+    // (Something else came on meanwhile - another creation, or a newer version: this one is old.)
+    if (!still()) return false;
+    keep = null;
+    if (continues && state.html) {
+      const fresh = await askPage('keep?', 300);
+      if (!still()) return false;
+      keep = fresh?.keep ?? (state.kept?.projectId === was ? state.kept.keep : null);
+    }
+    // A finger may have landed while asking for progress: wait for it to lift too.
+    if (fingersQuiet() || Date.now() >= deadline) break;
   }
+  beforeShow?.();
   showPage(html, { restore: keep ? { keep } : null });
+  return true;
 }
 
 // The page should never wander off: if it navigates or reloads itself, put it back.
@@ -648,8 +673,9 @@ function stopBlocks() {
 // playable until the team's version replaces it. It's never saved, and nothing in it gets fixed.
 async function showSketch(html) {
   if (state.timeUp || !html) return;
+  const epoch = state.buildEpoch;
   await fingersOff();
-  if (state.timeUp || !state.busy) return; // (the real thing came first)
+  if (state.timeUp || !state.busy || epoch !== state.buildEpoch) return; // (the real thing came first, or New was tapped)
   state.sketch ??= { html: state.html, kept: state.kept };
   showPage(html);
   state.kept = state.sketch.kept; // the kid's progress belongs to the real creation
@@ -765,9 +791,12 @@ async function build(body) {
   state.sketch = null;
   // The first look goes away: replaced by the real thing below, or by what was there before.
   if (sketch && !result?.html) {
+    const wasId = state.project?.id;
     await fingersOff();
-    showPage(sketch.html, { restore: sketch.kept?.keep ? { keep: sketch.kept.keep } : null });
-    state.kept = sketch.kept;
+    if (!left() && state.project?.id === wasId) {
+      showPage(sketch.html, { restore: sketch.kept?.keep ? { keep: sketch.kept.keep } : null });
+      state.kept = sketch.kept;
+    }
   }
   if (left()) {
     // (nothing to show or say)
@@ -778,17 +807,25 @@ async function build(body) {
       say(line(result?.blocked ? 'blocked' : result?.busy ? 'wait' : 'tangled'));
     }
   } else {
-    state.project = { ...state.project, title: result.title, emoji: result.emoji, version: result.version };
+    let shown = true;
     if (result.html) {
-      await swapPage(result.html, { continues: result.continues });
-      if (!quiet) {
-        sfx.tada();
-        cheer();
+      shown = await swapPage(result.html, {
+        continues: result.continues,
+        guard: () => !left(),
+        beforeShow: () => (state.project = { ...state.project, title: result.title, emoji: result.emoji, version: result.version }),
+      });
+      if (shown) {
+        if (!quiet) {
+          sfx.tada();
+          cheer();
+        }
+        // (Solo mode and the agent way keep looking until the server says it's done.)
+        if (/^claude (team|solo|agents)$/.test(result.backend)) checkTeamBuild(state.project.id, result.version, { solo: result.backend !== 'claude team' });
       }
-      // (Solo mode and the agent way keep looking until the server says it's done.)
-      if (/^claude (team|solo|agents)$/.test(result.backend)) checkTeamBuild(state.project.id, result.version, { solo: result.backend !== 'claude team' });
+    } else {
+      state.project = { ...state.project, title: result.title, emoji: result.emoji, version: result.version };
     }
-    if (!body.fix && !quiet) {
+    if (shown && !body.fix && !quiet) {
       if (result.done) say(result.done);
       else if (!result.saidEarly) say(result.say);
     }
@@ -1012,12 +1049,28 @@ async function applyFix(projectId, version, r) {
     if (state.project?.id === projectId) api('/api/drop-fix', { projectId, version: r.version, error: fresh[0] }).catch(() => {});
     return;
   }
-  while (state.busy || mic.recording || mic.transcribing || voice.current) await sleep(1000);
-  if (state.project?.id !== projectId || state.project?.version !== version) return;
-  state.project = { ...state.project, version: r.version };
-  state.fixStreak = 0;
-  await swapPage(r.html);
-  if (r.verdict === 'fix') sfx.sparkle(); // a polish slips in without a sound
+  // Wait for a calm moment with no finger on the creation: a background fix or polish never forces
+  // a swap under an actively moving finger (that risks jamming the tablet's touch).
+  for (;;) {
+    while (state.busy || mic.recording || mic.transcribing || voice.current) await sleep(1000);
+    if (state.project?.id !== projectId || state.project?.version !== version) return;
+    if (!fingersQuiet()) {
+      await fingersOff(2000);
+      continue;
+    }
+    const swapped = await swapPage(r.html, {
+      maxWaitMs: 0,
+      guard: () => !(state.busy || mic.recording || mic.transcribing || voice.current) && fingersQuiet(),
+      beforeShow: () => {
+        state.project = { ...state.project, version: r.version };
+        state.fixStreak = 0;
+      },
+    });
+    if (swapped) {
+      if (r.verdict === 'fix') sfx.sparkle(); // a polish slips in without a sound
+      return;
+    }
+  }
 }
 
 setInterval(() => checkCreation(), 15000);
@@ -1316,8 +1369,8 @@ setInterval(tickTimer, 250);
 const mic = {
   ready: false,
   recording: false,
+  recGen: 0,
   chunks: [],
-  preroll: [],
   rate: 48000,
   startedAt: 0,
   tapMode: false,
@@ -1358,7 +1411,7 @@ async function initMic() {
     silent.gain.value = 0;
     const source = audio.createMediaStreamSource(stream);
     source.connect(node).connect(silent).connect(audio.destination);
-    node.port.onmessage = e => onSamples(e.data);
+    node.port.onmessage = e => onWorklet(e.data);
     Object.assign(mic, { nodes: [source, node, silent], stream });
     mic.rate = audio.sampleRate;
     mic.ready = true;
@@ -1386,13 +1439,24 @@ window.bbAway = away => {
     mic.nodes = null;
     mic.stream?.getTracks().forEach(t => t.stop());
     mic.stream = null;
-    mic.preroll = [];
   } else if (!mic.ready && state.config.stt !== 'browser') {
     initMic();
   }
 };
 
+function onWorklet(msg) {
+  if (!mic.recording) return;
+  if (msg?.preroll) {
+    if (msg.gen !== mic.recGen) return;
+    if (typeof msg.floor === 'number') mic.floor = msg.floor;
+    mic.chunks.unshift(...msg.preroll);
+    return;
+  }
+  onSamples(msg);
+}
+
 function onSamples(frame) {
+  if (!mic.recording) return;
   let sum = 0;
   for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
   const rms = Math.sqrt(sum / frame.length);
@@ -1404,12 +1468,6 @@ function onSamples(frame) {
   const loud = rms > Math.min(Math.max(0.006, mic.floor * 4), 0.03);
   if (!loud) mic.floor = mic.floor * 0.985 + rms * 0.015; // follow the room's background noise
 
-  if (!mic.recording) {
-    // Keep the last half second, so a word started just before the key went down is caught.
-    mic.preroll.push(frame);
-    if (mic.preroll.length > 24) mic.preroll.shift();
-    return;
-  }
   showLevel(rms);
   mic.chunks.push(frame);
   for (let i = 0; i < frame.length; i++) mic.peak = Math.max(mic.peak, Math.abs(frame[i]));
@@ -1487,7 +1545,9 @@ function pressTalk() {
   tellPage({ type: 'mute' });
   mood('listening');
   micBtn.classList.add('listening');
-  Object.assign(mic, { recording: true, tapMode: false, startedAt: performance.now(), speechMs: 0, silenceMs: 0, peak: 0, early: null, triedEarly: 0, stirring: 0, chunks: [...mic.preroll] });
+  const gen = ++mic.recGen;
+  Object.assign(mic, { recording: true, tapMode: false, startedAt: performance.now(), speechMs: 0, silenceMs: 0, peak: 0, early: null, triedEarly: 0, stirring: 0, chunks: [] });
+  mic.nodes?.[1]?.port.postMessage({ type: 'start', gen });
   // The 30 s limit in onSamples needs sound to arrive; if the microphone stalls, this one still
   // stops listening, so the button can never stay stuck on "listening".
   clearTimeout(mic.safety);
@@ -1520,6 +1580,7 @@ function releaseTalk() {
 async function stopListening() {
   if (!mic.recording) return;
   mic.recording = false;
+  mic.nodes?.[1]?.port.postMessage('stop');
   clearTimeout(mic.safety);
   clearTimeout(mic.tail);
   mic.tail = null;
@@ -1715,10 +1776,10 @@ onPress($('#undoBtn'), async () => {
     sfx.oops();
     return say(line('atStart'));
   }
-  state.project = r.project;
-  await swapPage(r.html);
-  sfx.stop();
-  say(line('wentBack'));
+  if (await swapPage(r.html, { beforeShow: () => (state.project = r.project) })) {
+    sfx.stop();
+    say(line('wentBack'));
+  }
 });
 
 onPress($('#newBtn'), async () => {
@@ -2179,9 +2240,8 @@ setInterval(() => {
     unfrozen = JSON.parse(sessionStorage.getItem('unfrozen') || 'null');
     sessionStorage.removeItem('unfrozen');
   } catch {}
-  if (!(unfrozen && Date.now() - unfrozen.at < 15000 && unfrozen.projectId === s.project?.id)) unfrozen = null;
-  showPage(hung ? '' : s.html, { restore: unfrozen?.keep ? { keep: unfrozen.keep } : null });
-  if (unfrozen?.keep) state.kept = { projectId: s.project?.id, keep: unfrozen.keep };
+  if (!(unfrozen && Date.now() - unfrozen.at < 30000 && unfrozen.projectId === s.project?.id)) unfrozen = null;
+  showPage(hung ? '' : s.html, { restore: !hung && unfrozen?.keep ? { keep: unfrozen.keep } : null });
   await initMic();
   if (unfrozen) return setTimeout(warmUp, 8000); // (back to where it was, without a word)
   await sleep(600);

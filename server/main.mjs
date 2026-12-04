@@ -341,7 +341,12 @@ const routes = {
   // (While something is building, a fresh page is a new creation: what's building finishes into the
   // one it was asked for, which the kid has moved on from.)
   'POST /api/new': () => {
+    const prev = store.currentProject().id;
     const p = store.newProject({ fresh: ai.isBusy() });
+    if (!ai.isBusy() && p.id !== prev && config().speech?.resident) {
+      agents.stop();
+      solo.stop();
+    }
     return { project: projectInfo(p), html: '' };
   },
 
@@ -349,7 +354,12 @@ const routes = {
 
   'POST /api/open': async req => {
     if (ai.isBusy()) return { error: 'busy' };
+    const prev = store.currentProject().id;
     const p = store.open((await readJson(req)).id);
+    if (p && p.id !== prev && config().speech?.resident) {
+      agents.stop();
+      solo.stop();
+    }
     return p ? { project: projectInfo(p), html: store.html(p) } : { error: 'not found' };
   },
 

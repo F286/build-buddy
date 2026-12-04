@@ -50,7 +50,8 @@ try {
 // alongside (Android then killed the app). In pieces it stays at ~1.2 GB however long the kid
 // talks, and hears the same words (checked on 28 s of continuous speech).
 function pieces(x, rate) {
-  const most = rate * 10, least = rate * 5, step = Math.round(rate / 50); // (20 ms windows)
+  if (!rate || x.length <= rate * 10) return [x];
+  const most = rate * 10, least = rate * 5, step = Math.max(1, Math.round(rate / 50)); // (20 ms windows)
   const out = [];
   let at = 0;
   while (x.length - at > most) {

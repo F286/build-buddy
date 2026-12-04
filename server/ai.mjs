@@ -302,7 +302,7 @@ const backends = {
   // permissions and a sandboxed terminal, and is asked only for text. Its reply streams in. (One
   // started while the kid talks is used if there is one - see warmAgy.)
   async agy({ system, prompt, onText = () => {}, model, timeoutSec }) {
-    const content = `${system}${deviceNote()}\n\nDo not use any tools, run any commands or touch any files - just answer in the reply format above.\n\n---\n\n${prompt}`;
+    const content = `${system}${buildNote()}\n\nDo not use any tools, run any commands or touch any files - just answer in the reply format above.\n\n---\n\n${prompt}`;
     return askAgy(model || config().agy.model, content, { onText, timeoutSec: timeoutSec || config().timeoutSec });
   },
 
@@ -706,7 +706,7 @@ export class AgySession {
     t.quietSince = Date.now();
     t.timer = setTimeout(() => this.fail(t, `took longer than ${t.timeoutSec}s`), t.timeoutSec * 1000);
     t.stall = setInterval(() => t.text && Date.now() - t.quietSince > t.stallSec * 1000 && this.fail(t, 'stalled'), 2000);
-    const content = first ? `${this.system}${deviceNote()}\n\nWhile the kid waits, answer in text only (no tools, no commands, no files).\n\n---\n\n${t.prompt}` : t.prompt;
+    const content = first ? `${this.system}${buildNote()}\n\nWhile the kid waits, answer in text only (no tools, no commands, no files).\n\n---\n\n${t.prompt}` : t.prompt;
     this.proc.child.stdin.write(`${JSON.stringify({ event: 'user', message: { role: 'user', content } })}\n`);
   }
 

@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, fastIn, fastEver, runsFastMode, deviceNote } from './config.mjs';
+import { config, fastIn, fastEver, runsFastMode, buildNote } from './config.mjs';
 import * as usage from './usage.mjs';
 import { findBin, leadBrain, isQuitting, giveWay } from './bins.mjs';
 import * as store from './store.mjs';
@@ -105,7 +105,7 @@ const IDLE_MS = 20 * 60000;
 function sessionArgs() {
   const r = config().solo || {};
   const c = config().claude;
-  const args = ['-p', '--safe-mode', '--tools', 'Read', '--permission-prompts', 'none', '--strict-mcp-config', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--system-prompt', soloSystem() + deviceNote()];
+  const args = ['-p', '--safe-mode', '--tools', 'Read', '--permission-prompts', 'none', '--strict-mcp-config', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--system-prompt', soloSystem() + buildNote()];
   const model = r.model || c.model;
   const effort = r.effort || c.effort;
   if (model) args.push('--model', model);
